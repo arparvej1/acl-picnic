@@ -1,1 +1,12 @@
-{"rewrites":[{"destination":"/api/picnic.js?slug=:slug","source":"/picnic/:slug"},{"destination":"/index.html","source":"/login"},{"destination":"/index.html","source":"/dashboard"},{"destination":"/api/index.js?path=:path*","source":"/api/:path*"}]}
+{
+  "rewrites": [
+    { "source": "/picnic/:slug", "destination": "/api/picnic.js?slug=:slug" },
+    { "source": "/login", "destination": "/index.html" },
+    { "source": "/dashboard", "destination": "/index.html" },
+    { "source": "/api/:path*", "destination": "/api/index.js?path=:path*" }
+  ],
+  "crons": [
+    { "path": "/api/telegram-reminders", "schedule": "0 1 * * *" },
+    { "path": "/api/telegram-reminders", "schedule": "0 3 * * *" }
+  ]
+}

@@ -274,6 +274,84 @@
     return { picnicSheet: picnicSheet, employeeSheet: employeeSheet };
   }
 
+  /* --- Telegram reminders --- */
+  var DEFAULT_REMINDERS = [{ daysBefore: 2, time: '09:00' }, { daysBefore: 0, time: '07:00' }];
+  var BN_DIGITS_TG = '০১২৩৪৫৬৭৮৯';
+  var BN_DAYS_TG = ['রবিবার','সোমবার','মঙ্গলবার','বুধবার','বৃহস্পতিবার','শুক্রবার','শনিবার'];
+  var BN_MONTHS_TG = ['জানুয়ারি','ফেব্রুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর'];
+  function bnNumTg(v){return String(v).replace(/[0-9]/g,function(d){return BN_DIGITS_TG[Number(d)];});}
+  /* Current date/time in Asia/Dhaka for a given instant. */
+  function dhakaParts(now){
+    var fmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Dhaka',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    var parts={};
+    fmt.formatToParts(now||new Date()).forEach(function(x){parts[x.type]=x.value;});
+    return {date:parts.year+'-'+parts.month+'-'+parts.day,
+      time:String(parts.hour).padStart(2,'0')+':'+parts.minute,
+      minutes:Number(parts.hour)*60+Number(parts.minute)};
+  }
+  function dayDiff(fromDate,toDate){
+    function ms(d){var a=String(d).split('-').map(Number);return Date.UTC(a[0],a[1]-1,a[2]);}
+    return Math.round((ms(toDate)-ms(fromDate))/86400000);
+  }
+  /* Reminders due at `now`: picnic date minus today (Dhaka) equals
+     daysBefore, and Dhaka time is within 30 minutes after the reminder
+     time (cron may start a little late). Dateless picnics never remind.
+     Empty reminder list means the defaults (2d 09:00, 0d 07:00). */
+  function dueReminders(picnic, now){
+    if(!picnic || !picnic.date) return [];
+    var list=(Array.isArray(picnic.reminders)&&picnic.reminders.length)
+      ? picnic.reminders : DEFAULT_REMINDERS;
+    var parts=dhakaParts(now);
+    var diff=dayDiff(parts.date,picnic.date);
+    return list.filter(function(r){
+      if(Number(r.daysBefore)!==diff) return false;
+      var t=String(r.time||'').split(':').map(Number);
+      if(t.length!==2||isNaN(t[0])||isNaN(t[1])) return false;
+      var rem=t[0]*60+t[1];
+      return parts.minutes>=rem && parts.minutes<rem+30;
+    }).map(function(r){return {daysBefore:Number(r.daysBefore),time:String(r.time)};});
+  }
+  function reminderKey(picnic, reminder){
+    return [picnic.code,picnic.date,reminder.daysBefore+'d',reminder.time].join('|');
+  }
+  function escapeTelegramHtml(v){
+    return String(v===undefined||v===null?'':v)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+  function formatDateBnTg(dateStr){
+    var a=String(dateStr).split('-').map(Number);
+    var dt=new Date(Date.UTC(a[0],a[1]-1,a[2]));
+    return bnNumTg(a[2])+' '+BN_MONTHS_TG[a[1]-1]+' '+bnNumTg(a[0])+', '+BN_DAYS_TG[dt.getUTCDay()];
+  }
+  function formatTelegramMessage(picnic, reminder, siteUrl){
+    var d=Number(reminder.daysBefore);
+    var heading=d===0?'আজ পিকনিক':d===1?'আগামীকাল পিকনিক':bnNumTg(d)+' দিন পর পিকনিক';
+    var lines=['🔔 <b>'+heading+'</b>',''];
+    if(picnic.association) lines.push('<b>'+escapeTelegramHtml(picnic.association)+'</b>');
+    if(picnic.event) lines.push(escapeTelegramHtml(picnic.event));
+    if(picnic.date) lines.push('📅 '+formatDateBnTg(picnic.date)+
+      (picnic.time?' · 🕗 '+bnNumTg(picnic.time):''));
+    var venue=[picnic.venue,picnic.address].filter(Boolean).join(', ');
+    if(venue) lines.push('📍 '+escapeTelegramHtml(venue));
+    var attendees=Array.isArray(picnic.attendees)?picnic.attendees:[];
+    if(attendees.length){
+      lines.push('','👥 <b>কে কে যাবে:</b>');
+      attendees.forEach(function(a){
+        lines.push('• '+escapeTelegramHtml(a.name)+
+          (a.designation?' — '+escapeTelegramHtml(a.designation):''));
+      });
+    }
+    if(siteUrl&&picnic.slug){
+      lines.push('','🔗 '+escapeTelegramHtml(String(siteUrl).replace(/\/+$/,'')+'/picnic/'+picnic.slug));
+    }
+    return lines.join('\n');
+  }
+  function isCronAuthorized(authHeader, secret){
+    if(!secret) return false;
+    return String(authHeader||'')==='Bearer '+secret;
+  }
+
+
   return {
     PICNIC_FIELDS: PICNIC_FIELDS,
     EMPLOYEE_FIELDS: EMPLOYEE_FIELDS,
@@ -296,6 +374,13 @@
     autoSlugBase: autoSlugBase,
     uniqueSlug: uniqueSlug,
     classifyImportSheet: classifyImportSheet,
-    selectImportSheets: selectImportSheets
+    selectImportSheets: selectImportSheets,
+    DEFAULT_REMINDERS: DEFAULT_REMINDERS,
+    dhakaParts: dhakaParts,
+    dueReminders: dueReminders,
+    reminderKey: reminderKey,
+    escapeTelegramHtml: escapeTelegramHtml,
+    formatTelegramMessage: formatTelegramMessage,
+    isCronAuthorized: isCronAuthorized
   };
 });

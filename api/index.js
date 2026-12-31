@@ -209,6 +209,87 @@ async function nextPicnicCode(database) {
   return 'PIC-' + String(max + 1).padStart(3, '0');
 }
 
+
+/* --- Telegram reminders (@aclelectrical_bot) --- */
+function telegramConfig() {
+  return {
+    token: process.env.TELEGRAM_BOT_TOKEN || '',
+    chatId: process.env.TELEGRAM_CHAT_ID || '',
+    cronSecret: process.env.CRON_SECRET || ''
+  };
+}
+function telegramMissing(cfg) {
+  const missing = [];
+  if (!cfg.token) missing.push('TELEGRAM_BOT_TOKEN');
+  if (!cfg.chatId) missing.push('TELEGRAM_CHAT_ID');
+  if (!cfg.cronSecret) missing.push('CRON_SECRET');
+  return missing;
+}
+async function telegramCall(cfg, method, payload) {
+  const resp = await fetch('https://api.telegram.org/bot' + cfg.token + '/' + method, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data || data.ok !== true) {
+    const desc = (data && data.description) || ('HTTP ' + resp.status);
+    throw new Error('Telegram-এ message যায়নি: ' + desc +
+      '। Bot group-এ যোগ করা আছে কিনা আর TELEGRAM_CHAT_ID ঠিক আছে কিনা দেখুন।');
+  }
+  return data.result;
+}
+async function sendTelegram(cfg, text) {
+  return telegramCall(cfg, 'sendMessage', {
+    chat_id: cfg.chatId, text, parse_mode: 'HTML'
+  });
+}
+function siteUrl(req) {
+  if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, '');
+  const proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'acl-picnic.vercel.app';
+  return proto + '://' + host;
+}
+/* Cron entry: send every reminder due now (Asia/Dhaka), once only.
+   reminderLog _id = code|date|daysBefore|time, inserted before sending
+   so parallel/repeat runs cannot double-send; removed if send fails. */
+async function runTelegramReminders(database, req) {
+  const cfg = telegramConfig();
+  const missing = telegramMissing(cfg);
+  if (missing.length) {
+    const err = new Error('Telegram reminder চালু নেই: Vercel-এর Environment Variables-এ ' +
+      missing.join(', ') + ' সেট করা হয়নি।');
+    err.statusCode = 500;
+    throw err;
+  }
+  const data = await listData(database);
+  const now = new Date();
+  let sent = 0, skipped = 0;
+  const errors = [];
+  for (const picnic of data.picnics) {
+    for (const reminder of logic.dueReminders(picnic, now)) {
+      const key = logic.reminderKey(picnic, reminder);
+      try {
+        await database.collection('reminderLog').insertOne({
+          _id: key, code: picnic.code, date: picnic.date,
+          daysBefore: reminder.daysBefore, time: reminder.time, sentAt: new Date()
+        });
+      } catch (e) {
+        if (e && e.code === 11000) { skipped++; continue; }
+        throw e;
+      }
+      try {
+        await sendTelegram(cfg, logic.formatTelegramMessage(picnic, reminder, siteUrl(req)));
+        sent++;
+      } catch (e) {
+        await database.collection('reminderLog').deleteOne({ _id: key }).catch(() => {});
+        errors.push(picnic.code + ': ' + e.message);
+      }
+    }
+  }
+  return { checked: data.picnics.length, sent, skipped, errors };
+}
+
 module.exports = async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
@@ -217,6 +298,24 @@ module.exports = async (req, res) => {
     const parts = path ? path.split('/') : [];
     const method = req.method || 'GET';
     const admin = isAdmin(req);
+
+
+    // Vercel Cron: GET /api/telegram-reminders with Authorization: Bearer CRON_SECRET
+    if (parts[0] === 'telegram-reminders' && (method === 'GET' || method === 'POST')) {
+      const cfg = telegramConfig();
+      if (!cfg.cronSecret) {
+        return fail(res, 500, 'CRON_SECRET সেট করা হয়নি। Vercel-এর Environment Variables-এ যোগ করুন।');
+      }
+      const given = Buffer.from(req.headers.authorization || '');
+      const expected = Buffer.from('Bearer ' + cfg.cronSecret);
+      const ok = given.length === expected.length &&
+        crypto.timingSafeEqual(given, expected) &&
+        logic.isCronAuthorized(req.headers.authorization, cfg.cronSecret);
+      if (!ok) return fail(res, 401, 'Cron অনুমতি নেই।');
+      const database = await db();
+      const result = await runTelegramReminders(database, req);
+      return send(res, 200, Object.assign({ ok: true }, result));
+    }
 
     if (parts[0] === 'me' && method === 'GET') return send(res, 200, { ok: true, admin });
 
@@ -362,6 +461,47 @@ module.exports = async (req, res) => {
         if (existing) picnicsUpdated++; else picnicsNew++;
       }
       return send(res, 200, { ok: true, picnicsNew, picnicsUpdated, employeesNew, employeesUpdated });
+    }
+
+
+    if (parts[0] === 'telegram' && parts[1] === 'status' && method === 'GET') {
+      const cfg = telegramConfig();
+      return send(res, 200, { ok: true,
+        bot: '@aclelectrical_bot',
+        tokenSet: !!cfg.token, chatIdSet: !!cfg.chatId, cronSecretSet: !!cfg.cronSecret,
+        configured: telegramMissing(cfg).length === 0,
+        missing: telegramMissing(cfg) });
+    }
+    if (parts[0] === 'telegram' && parts[1] === 'test' && method === 'POST') {
+      const cfg = telegramConfig();
+      const missing = telegramMissing(cfg).filter((m) => m !== 'CRON_SECRET');
+      if (missing.length) {
+        return fail(res, 400, 'Telegram চালু নেই: Vercel-এর Environment Variables-এ ' +
+          missing.join(', ') + ' সেট করা হয়নি।');
+      }
+      await sendTelegram(cfg, '✅ <b>ACL Electrical</b> bot থেকে test message। ' +
+        'পিকনিকের reminder এখানেই আসবে।');
+      return send(res, 200, { ok: true });
+    }
+    if (parts[0] === 'telegram' && parts[1] === 'chats' && method === 'GET') {
+      const cfg = telegramConfig();
+      if (!cfg.token) {
+        return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি। আগে Vercel-এর Environment Variables-এ bot token বসিয়ে আবার deploy করুন।');
+      }
+      const updates = await telegramCall(cfg, 'getUpdates', {});
+      const seen = {};
+      const chats = [];
+      (Array.isArray(updates) ? updates : []).forEach((u) => {
+        const msg = u.message || u.my_chat_member || u.channel_post || {};
+        const chat = msg.chat || {};
+        if ((chat.type === 'group' || chat.type === 'supergroup') && !seen[chat.id]) {
+          seen[chat.id] = true;
+          chats.push({ id: String(chat.id), title: chat.title || '(নাম নেই)' });
+        }
+      });
+      return send(res, 200, { ok: true, chats,
+        hint: chats.length ? '' :
+          'কোনো group পাওয়া যায়নি। @aclelectrical_bot-কে employee group-এ যোগ করে group-এ একটা message লিখুন, তারপর আবার চেষ্টা করুন।' });
     }
 
     if (parts[0] === 'upload-poster' && method === 'POST') {

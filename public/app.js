@@ -711,6 +711,49 @@ function printPdf() {
   window.print();
 }
 
+
+/* ---------- Telegram reminder (dashboard) ---------- */
+async function loadTelegramStatus() {
+  const box = $('telegramStatus');
+  if (!box) return;
+  try {
+    const d = await api('/api/telegram/status');
+    const row = (label, set) => '<div>' + (set ? '✅' : '❌') + ' ' + esc(label) +
+      (set ? ' সেট করা আছে' : ' সেট করা হয়নি') + '</div>';
+    box.innerHTML = '<b>Bot:</b> ' + esc(d.bot) +
+      row('TELEGRAM_BOT_TOKEN', d.tokenSet) +
+      row('TELEGRAM_CHAT_ID', d.chatIdSet) +
+      row('CRON_SECRET', d.cronSecretSet) +
+      (d.configured
+        ? '<div>✅ Telegram reminder চালু আছে।</div>'
+        : '<div>⚠️ এখনো চালু হয়নি: ' + esc(d.missing.join(', ')) + ' বসাতে হবে।</div>');
+  } catch (err) { box.textContent = err.message; }
+}
+async function telegramTest() {
+  try {
+    await api('/api/telegram/test', { method: 'POST', body: '{}' });
+    toast('✅ Telegram group-এ test message গেছে।');
+  } catch (err) { toast(err.message, true); }
+}
+async function telegramFindChats() {
+  const box = $('telegramChats');
+  box.innerHTML = '<p class="hint">Group খোঁজা হচ্ছে…</p>';
+  try {
+    const d = await api('/api/telegram/chats');
+    if (!d.chats.length) { box.innerHTML = '<p class="hint">' + esc(d.hint) + '</p>'; return; }
+    box.innerHTML = d.chats.map((c) =>
+      '<div class="admin-row"><div><div class="title">' + esc(c.title) + '</div>' +
+      '<div class="sub">TELEGRAM_CHAT_ID: <code>' + esc(c.id) + '</code></div></div>' +
+      '<button class="btn btn-small" data-copy-chat="' + esc(c.id) + '" type="button">🔗 ID Copy</button></div>'
+    ).join('') + '<p class="hint">এই ID-টা Vercel-এর Environment Variables-এ TELEGRAM_CHAT_ID হিসেবে বসিয়ে আবার deploy করুন।</p>';
+    box.querySelectorAll('[data-copy-chat]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(b.dataset.copyChat); toast('✅ Chat ID copy হয়েছে: ' + b.dataset.copyChat); }
+        catch (e) { toast(b.dataset.copyChat); }
+      }));
+  } catch (err) { box.innerHTML = '<p class="hint">' + esc(err.message) + '</p>'; }
+}
+
 /* ---------- Init ---------- */
 $('btnLogin').addEventListener('click', doLogin);
 ['loginUsername', 'loginPassword'].forEach((id) => {
@@ -724,6 +767,8 @@ $('btnPdf').addEventListener('click', printPdf);
 $('btnAddPicnic').addEventListener('click', () => openPicnicForm(null));
 $('btnAddEmployee').addEventListener('click', () => openEmployeeForm(null));
 $('btnExport').addEventListener('click', exportExcel);
+$('btnTelegramTest').addEventListener('click', telegramTest);
+$('btnTelegramChats').addEventListener('click', telegramFindChats);
 $('importFile').addEventListener('change', (e) => {
   if (e.target.files[0]) handleImportFile(e.target.files[0]);
   e.target.value = '';
@@ -733,9 +778,10 @@ document.querySelectorAll('.tab').forEach((tab) => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
     tab.classList.add('active');
-    ['picnics', 'employees', 'excel'].forEach((name) => {
+    ['picnics', 'employees', 'excel', 'telegram'].forEach((name) => {
       $('tab-' + name).classList.toggle('hidden', name !== tab.dataset.tab);
     });
+    if (tab.dataset.tab === 'telegram') loadTelegramStatus();
   });
 });
 loadData();

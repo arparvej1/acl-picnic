@@ -85,8 +85,17 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /api/*
 - **PDF export** uses a dedicated print stylesheet (`window.print()`), so the
   list can be saved or printed as a clean document.
 - **Reminders** are stored per picnic in the database and travel with the
-  Excel export, so an external scheduler/assistant can read the public API
-  and notify at each configured time.
+  Excel export. **Telegram reminders** are sent to the employee group by
+  @aclelectrical_bot: Vercel Cron calls `/api/telegram-reminders`
+  (protected by `CRON_SECRET`) daily at 01:00 and 03:00 UTC
+  (= 07:00 and 09:00 Asia/Dhaka), due reminders are selected from each
+  picnic's reminder settings (default 2 days before 09:00 and picnic day
+  07:00; custom per-picnic reminders are honored), and a `reminderLog`
+  collection guarantees each reminder is sent only once. Dashboard →
+  Telegram Reminder shows configuration status, sends a test message, and
+  finds the group Chat ID. Note: Vercel Hobby cron runs at most daily per
+  job and timing can drift a few minutes; custom reminder times other
+  than 07:00/09:00 need extra cron entries in `vercel.json`.
 
 ## Screenshots
 
@@ -126,6 +135,10 @@ Then open the local URL, log in as admin, and import
 | `ADMIN_PASSWORD` | Yes | Admin password for `/login` |
 | `SESSION_SECRET` | No | Secret for signing the session cookie (falls back to `ADMIN_PASSWORD`) |
 | `IMGBB_API_KEY` | No | Enables poster image upload to ImgBB; without it, posters are link-only |
+| `TELEGRAM_BOT_TOKEN` | For Telegram reminders | BotFather token for @aclelectrical_bot (secret, never commit) |
+| `TELEGRAM_CHAT_ID` | For Telegram reminders | Employee Telegram group chat ID (find it in Dashboard → Telegram Reminder) |
+| `CRON_SECRET` | For Telegram reminders | Secret Vercel Cron sends as `Authorization: Bearer …` |
+| `SITE_URL` | No | Base URL for links in reminder messages (defaults to request host) |
 
 Never commit real values — `.env` is git-ignored; only `.env.example`
 (placeholders) is in the repo.

@@ -51,6 +51,7 @@
         <button class="tab active" data-tab="picnics" type="button">পিকনিক</button>
         <button class="tab" data-tab="employees" type="button">Employee List</button>
         <button class="tab" data-tab="excel" type="button">Excel Import / Export</button>
+        <button class="tab" data-tab="telegram" type="button">Telegram Reminder</button>
       </div>
     </div>
 
@@ -82,6 +83,22 @@
       <p class="hint">Reminders লেখার নিয়ম: <code>2d 09:00, 0d 07:00</code> মানে দুই দিন আগে সকাল ৯টা আর পিকনিকের দিন সকাল ৭টা।
       Attendee Codes-এ employee-দের Code কমা দিয়ে লিখুন, যেমন <code>EMP-001, EMP-002</code>।
       <b>Slug</b> হলো পিকনিকের আলাদা SEO URL-এর শেষ অংশ (<code>/picnic/&lt;slug&gt;</code>); blank রাখলে নতুন পিকনিকে নিজে থেকে বসবে।</p>
+    </div>
+
+    <div id="tab-telegram" class="tab-body hidden">
+      <p class="hint">পিকনিকের reminder Telegram group-এ যাবে <b>@aclelectrical_bot</b> থেকে:
+      default দুই দিন আগে সকাল ৯টা আর পিকনিকের দিন সকাল ৭টা; পিকনিক অনুযায়ী custom reminder থাকলে সেটাই চলবে।</p>
+      <div id="telegramStatus" class="hint">অবস্থা দেখা হচ্ছে…</div>
+      <div class="excel-actions">
+        <button id="btnTelegramTest" class="btn btn-primary" type="button">✉️ Test message পাঠান</button>
+        <button id="btnTelegramChats" class="btn" type="button">🔎 Group Chat ID খুঁজুন</button>
+      </div>
+      <div id="telegramChats"></div>
+      <p class="hint">চালু করতে Vercel-এর Environment Variables-এ বসাতে হবে:
+      <code>TELEGRAM_BOT_TOKEN</code> (BotFather-এর token, গোপন রাখুন),
+      <code>TELEGRAM_CHAT_ID</code> (employee group-এর ID, উপরের button দিয়ে খুঁজে পাবেন),
+      <code>CRON_SECRET</code> (নিজের বানানো গোপন লেখা)।
+      Env var বসানোর পর আবার deploy করুন। Bot-কে আগে employee group-এ যোগ করে group-এ একটা message লিখতে হবে।</p>
     </div>
   </section>
 
