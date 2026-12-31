@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACL Picnic — বনভোজন তালিকা</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <div>
+      <h1>🌳 ACL Picnic</h1>
+      <p class="subtitle">বনভোজন ও মিলন মেলার তালিকা</p>
+    </div>
+    <div class="top-actions">
+      <button id="btnPdf" class="btn" type="button">🖨️ PDF</button>
+      <button id="btnAdmin" class="btn btn-primary" type="button">Admin Login</button>
+      <button id="btnLogout" class="btn hidden" type="button">Logout</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap" id="appMain">
+  <section id="adminPanel" class="admin-panel hidden">
+    <div class="admin-head">
+      <h2>Admin Panel</h2>
+      <div class="tabs">
+        <button class="tab active" data-tab="picnics" type="button">পিকনিক</button>
+        <button class="tab" data-tab="employees" type="button">Employee List</button>
+        <button class="tab" data-tab="excel" type="button">Excel Import / Export</button>
+      </div>
+    </div>
+
+    <div id="tab-picnics" class="tab-body">
+      <div class="row-between">
+        <p class="hint">তারিখ ছাড়া পিকনিক সবার উপরে থাকবে — ওগুলোর তারিখ দিতে হবে।</p>
+        <button id="btnAddPicnic" class="btn btn-primary" type="button">+ নতুন পিকনিক</button>
+      </div>
+      <div id="adminPicnicList"></div>
+    </div>
+
+    <div id="tab-employees" class="tab-body hidden">
+      <div class="row-between">
+        <p class="hint">Employee একবার যোগ করলে পিকনিকে select করলেই হবে, বারবার লিখতে হবে না।</p>
+        <button id="btnAddEmployee" class="btn btn-primary" type="button">+ নতুন Employee</button>
+      </div>
+      <div id="adminEmployeeList"></div>
+    </div>
+
+    <div id="tab-excel" class="tab-body hidden">
+      <p class="hint">Excel-এ দুইটা sheet থাকবে: <b>Picnics</b> আর <b>Employees</b>। পোস্টার থাকবে শুধু link হিসেবে, ছবি নয়।
+      Import-এর সময় কোনো ঘর blank থাকলে আগের তথ্যই থেকে যাবে; কোনো তথ্য মুছতে চাইলে ওই ঘরে <b>CLEAR</b> লিখুন।
+      Confirm করার আগে preview-তে দেখা যাবে কোনটা নতুন, কোনটা update হচ্ছে।</p>
+      <div class="excel-actions">
+        <button id="btnExport" class="btn btn-primary" type="button">⬇️ Excel Export</button>
+        <label class="btn" for="importFile">⬆️ Excel Import</label>
+        <input id="importFile" type="file" accept=".xlsx,.xls,.csv" class="hidden">
+      </div>
+      <p class="hint">Reminders লেখার নিয়ম: <code>2d 09:00, 0d 07:00</code> মানে দুই দিন আগে সকাল ৯টা আর পিকনিকের দিন সকাল ৭টা।
+      Attendee Codes-এ employee-দের Code কমা দিয়ে লিখুন, যেমন <code>EMP-001, EMP-002</code>।</p>
+    </div>
+  </section>
+
+  <section class="public-head">
+    <h2>সব পিকনিক</h2>
+    <input id="searchBox" type="search" placeholder="খুঁজুন: সমিতি, জায়গা, নাম…">
+  </section>
+  <div id="loading" class="hint">তালিকা লোড হচ্ছে…</div>
+  <div id="cardGrid" class="card-grid"></div>
+  <p id="emptyMsg" class="hint hidden">কোনো পিকনিক পাওয়া যায়নি।</p>
+</main>
+
+<div id="printArea" class="print-only"></div>
+<div id="modalRoot"></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="/logic.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,556 @@
+'use strict';
+const L = window.PicnicLogic;
+const state = { picnics: [], employees: [], admin: false, search: '' };
+const $ = (id) => document.getElementById(id);
+const BN_DAYS = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
+const BN_MONTHS = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই',
+  'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'];
+const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+const FIELD_LABELS = {
+  association: 'সমিতি', event: 'অনুষ্ঠান', date: 'তারিখ', time: 'সময়', venue: 'স্থান',
+  address: 'ঠিকানা', chiefGuest: 'প্রধান অতিথি', posterLink: 'পোস্টার Link',
+  attendeeCodes: 'কে কে যাবে', reminders: 'Reminder', note: 'Note',
+  name: 'নাম', mobile: 'মোবাইল', designation: 'পদবী'
+};
+
+function bnNum(s) { return String(s).replace(/[0-9]/g, (d) => BN_DIGITS[Number(d)]); }
+function esc(s) {
+  return String(s === undefined || s === null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function formatDateBn(dateStr) {
+  if (!dateStr) return '';
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return bnNum(d) + ' ' + BN_MONTHS[m - 1] + ' ' + bnNum(y) + ', ' + BN_DAYS[dt.getUTCDay()];
+}
+function formatTimeBn(timeStr) {
+  if (!timeStr) return '';
+  const [h, m] = timeStr.split(':').map(Number);
+  const period = h < 12 ? 'সকাল' : (h < 17 ? 'দুপুর' : (h < 20 ? 'সন্ধ্যা' : 'রাত'));
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return period + ' ' + bnNum(h12) + ':' + bnNum(String(m).padStart(2, '0'));
+}
+function toast(msg, isError) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'toast' + (isError ? ' error' : '');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.add('hidden'), 4200);
+}
+async function api(path, options) {
+  const resp = await fetch(path, Object.assign(
+    { headers: { 'Content-Type': 'application/json' } }, options || {}));
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data || data.ok === false) {
+    throw new Error((data && data.error) || 'কিছু একটা ভুল হয়েছে। আবার চেষ্টা করুন।');
+  }
+  return data;
+}
+function employeeByCode(code) { return state.employees.find((e) => e.code === code); }
+function sortDated(list) {
+  return list.slice().sort((a, b) => {
+    if (!a.date && !b.date) return String(a.code).localeCompare(String(b.code));
+    if (!a.date) return 1;
+    if (!b.date) return -1;
+    return a.date < b.date ? -1 : (a.date > b.date ? 1 : String(a.code).localeCompare(String(b.code)));
+  });
+}
+function matchesSearch(p) {
+  if (!state.search) return true;
+  const hay = [p.code, p.association, p.event, p.venue, p.address, p.chiefGuest, p.note,
+    (p.attendees || []).map((a) => a.name + ' ' + a.mobile + ' ' + a.designation).join(' ')
+  ].join(' ').toLowerCase();
+  return hay.includes(state.search.toLowerCase());
+}
+
+function renderCards() {
+  const list = sortDated(state.picnics).filter(matchesSearch);
+  $('emptyMsg').classList.toggle('hidden', list.length > 0);
+  $('cardGrid').innerHTML = list.map((p) => {
+    const dateBadge = p.date
+      ? '<span class="badge badge-date">📅 ' + esc(formatDateBn(p.date)) + '</span>'
+      : '<span class="badge badge-nodate">তারিখ দেওয়া হয়নি</span>';
+    const attendees = (p.attendees || []).length
+      ? '<div class="attendees"><h4>কে কে যাবে (' + bnNum(p.attendees.length) + ' জন)</h4><ul>' +
+        p.attendees.map((a) => '<li><b>' + esc(a.name) + '</b>' +
+          (a.designation ? ' — ' + esc(a.designation) : '') +
+          (a.mobile ? ' · <a href="tel:' + esc(a.mobile) + '">' + esc(bnNum(a.mobile)) + '</a>' : '') +
+          '</li>').join('') + '</ul></div>'
+      : '';
+    return '<article class="card">' +
+      (p.posterLink ? '<img class="poster" src="' + esc(p.posterLink) + '" alt="পোস্টার" loading="lazy">' : '') +
+      '<div class="card-body">' +
+      '<div class="assoc">' + esc(p.association) + '</div>' +
+      '<h3>' + esc(p.event || 'বনভোজন') + '</h3>' +
+      '<div>' + dateBadge + (p.time ? ' <span class="badge badge-date">🕗 ' + esc(formatTimeBn(p.time)) + '</span>' : '') + '</div>' +
+      (p.venue ? '<div class="meta"><b>স্থান:</b> ' + esc(p.venue) + (p.address ? ', ' + esc(p.address) : '') + '</div>' : '') +
+      (p.chiefGuest ? '<div class="meta"><b>প্রধান অতিথি:</b> ' + esc(p.chiefGuest) + '</div>' : '') +
+      attendees +
+      (p.note ? '<div class="note">' + esc(p.note) + '</div>' : '') +
+      '</div></article>';
+  }).join('');
+}
+
+function renderAdminPicnics() {
+  const noDate = state.picnics.filter((p) => !p.date);
+  const dated = sortDated(state.picnics.filter((p) => p.date));
+  const row = (p) => '<div class="admin-row' + (p.date ? '' : ' need-date') + '">' +
+    '<div><div class="title">' + esc(p.event || 'বনভোজন') + ' <span class="sub">(' + esc(p.code) + ')</span></div>' +
+    '<div class="sub">' + esc(p.association) + ' · ' +
+    (p.date ? esc(formatDateBn(p.date)) : '<span class="badge badge-need">তারিখ দিতে হবে</span>') +
+    (p.venue ? ' · ' + esc(p.venue) : '') +
+    ' · যাবে: ' + bnNum((p.attendeeCodes || []).length) + ' জন' +
+    ((p.reminders || []).length ? ' · Reminder: ' + esc(L.formatReminders(p.reminders)) : '') +
+    '</div></div>' +
+    '<div class="row-actions">' +
+    '<button class="btn btn-small" data-edit-picnic="' + esc(p.code) + '" type="button">Edit</button>' +
+    '<button class="btn btn-small btn-danger" data-del-picnic="' + esc(p.code) + '" type="button">Delete</button>' +
+    '</div></div>';
+  $('adminPicnicList').innerHTML =
+    (noDate.length ? '<h3>⚠️ তারিখ দিতে হবে (' + bnNum(noDate.length) + ')</h3>' + noDate.map(row).join('') : '') +
+    '<h3>তারিখ অনুযায়ী</h3>' +
+    (dated.length ? dated.map(row).join('') : '<p class="hint">তারিখ দেওয়া কোনো পিকনিক নেই।</p>');
+  document.querySelectorAll('[data-edit-picnic]').forEach((b) =>
+    b.addEventListener('click', () => openPicnicForm(state.picnics.find((p) => p.code === b.dataset.editPicnic))));
+  document.querySelectorAll('[data-del-picnic]').forEach((b) =>
+    b.addEventListener('click', () => deletePicnic(b.dataset.delPicnic)));
+}
+
+function renderAdminEmployees() {
+  $('adminEmployeeList').innerHTML = state.employees.length
+    ? state.employees.map((e) => '<div class="admin-row"><div>' +
+      '<div class="title">' + esc(e.name) + ' <span class="sub">(' + esc(e.code) + ')</span></div>' +
+      '<div class="sub">' + esc(e.designation || '') + (e.mobile ? ' · ' + esc(bnNum(e.mobile)) : '') + '</div></div>' +
+      '<div class="row-actions">' +
+      '<button class="btn btn-small" data-edit-emp="' + esc(e.code) + '" type="button">Edit</button>' +
+      '<button class="btn btn-small btn-danger" data-del-emp="' + esc(e.code) + '" type="button">Delete</button>' +
+      '</div></div>').join('')
+    : '<p class="hint">এখনো কোনো employee যোগ করা হয়নি। Excel Import দিয়েও যোগ করা যাবে।</p>';
+  document.querySelectorAll('[data-edit-emp]').forEach((b) =>
+    b.addEventListener('click', () => openEmployeeForm(employeeByCode(b.dataset.editEmp))));
+  document.querySelectorAll('[data-del-emp]').forEach((b) =>
+    b.addEventListener('click', () => deleteEmployee(b.dataset.delEmp)));
+}
+
+function renderAll() {
+  $('btnAdmin').classList.toggle('hidden', state.admin);
+  $('btnLogout').classList.toggle('hidden', !state.admin);
+  $('adminPanel').classList.toggle('hidden', !state.admin);
+  renderCards();
+  if (state.admin) { renderAdminPicnics(); renderAdminEmployees(); }
+}
+
+async function loadData() {
+  try {
+    const data = await api('/api/picnics');
+    state.picnics = data.picnics || [];
+    state.employees = data.employees || [];
+    state.admin = !!data.admin;
+    $('loading').classList.add('hidden');
+    renderAll();
+  } catch (err) {
+    $('loading').textContent = err.message;
+    toast(err.message, true);
+  }
+}
+
+/* ---------- Modal helpers (custom, no browser confirm/alert) ---------- */
+function openModal(html) {
+  $('modalRoot').innerHTML = '<div class="modal-backdrop"><div class="modal">' + html + '</div></div>';
+  $('modalRoot').querySelector('.modal-backdrop').addEventListener('click', (e) => {
+    if (e.target.classList.contains('modal-backdrop')) closeModal();
+  });
+}
+function closeModal() { $('modalRoot').innerHTML = ''; }
+function confirmModal(message, confirmLabel) {
+  return new Promise((resolve) => {
+    openModal('<h3>নিশ্চিত করুন</h3><p>' + esc(message) + '</p>' +
+      '<div class="modal-actions">' +
+      '<button class="btn" id="cfNo" type="button">না, থাক</button>' +
+      '<button class="btn btn-danger" id="cfYes" type="button">' + esc(confirmLabel || 'হ্যাঁ') + '</button></div>');
+    $('cfNo').addEventListener('click', () => { closeModal(); resolve(false); });
+    $('cfYes').addEventListener('click', () => { closeModal(); resolve(true); });
+  });
+}
+
+function openLogin() {
+  openModal('<h3>Admin Login</h3>' +
+    '<div class="field"><label>Password</label><input type="password" id="loginPass" autocomplete="current-password"></div>' +
+    '<div class="modal-actions"><button class="btn" id="loginCancel" type="button">বাতিল</button>' +
+    '<button class="btn btn-primary" id="loginGo" type="button">Login</button></div>');
+  $('loginCancel').addEventListener('click', closeModal);
+  const go = async () => {
+    try {
+      await api('/api/login', { method: 'POST', body: JSON.stringify({ password: $('loginPass').value }) });
+      closeModal();
+      toast('Admin login হয়েছে।');
+      await loadData();
+    } catch (err) { toast(err.message, true); }
+  };
+  $('loginGo').addEventListener('click', go);
+  $('loginPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  $('loginPass').focus();
+}
+
+/* ---------- Picnic form ---------- */
+function reminderRowHtml(r) {
+  return '<div class="reminder-row">' +
+    '<input type="number" class="rem-days" min="0" max="365" value="' + esc(r.daysBefore) + '">' +
+    '<span>দিন আগে</span>' +
+    '<input type="time" class="rem-time" value="' + esc(r.time) + '">' +
+    '<button class="btn btn-small btn-danger rem-del" type="button">বাদ</button></div>';
+}
+function openPicnicForm(p) {
+  const isNew = !p;
+  p = p || { code: '', association: '', event: '', date: '', time: '', venue: '', address: '',
+    chiefGuest: '', posterLink: '', attendeeCodes: [],
+    reminders: [{ daysBefore: 2, time: '09:00' }, { daysBefore: 0, time: '07:00' }], note: '' };
+  const selected = new Set(p.attendeeCodes || []);
+  const picker = state.employees.length
+    ? '<input type="search" id="attSearch" placeholder="Employee খুঁজুন…">' +
+      '<div class="attendee-picker" id="attPicker">' + state.employees.map((e) =>
+        '<label data-search="' + esc((e.name + ' ' + e.code + ' ' + e.designation).toLowerCase()) + '">' +
+        '<input type="checkbox" class="att-check" value="' + esc(e.code) + '"' +
+        (selected.has(e.code) ? ' checked' : '') + '> ' +
+        '<span><b>' + esc(e.name) + '</b> (' + esc(e.code) + ')' +
+        (e.designation ? ' — ' + esc(e.designation) : '') +
+        (e.mobile ? ' · ' + esc(bnNum(e.mobile)) : '') + '</span></label>').join('') + '</div>'
+    : '<p class="hint">Employee list খালি। আগে Employee List tab থেকে employee যোগ করুন।</p>';
+
+  openModal('<h3>' + (isNew ? 'নতুন পিকনিক যোগ করুন' : 'পিকনিক Edit করুন (' + esc(p.code) + ')') + '</h3>' +
+    (isNew ? '<div class="field"><label>Code (খালি রাখলে নিজে থেকে বসবে, যেমন PIC-009)</label>' +
+      '<input type="text" id="fCode" value=""></div>' : '') +
+    '<div class="field"><label>সমিতির নাম</label><input type="text" id="fAssociation" value="' + esc(p.association) + '"></div>' +
+    '<div class="field"><label>অনুষ্ঠানের নাম</label><input type="text" id="fEvent" value="' + esc(p.event) + '"></div>' +
+    '<div class="two-col">' +
+    '<div class="field"><label>তারিখ (না থাকলে খালি রাখুন)</label><input type="date" id="fDate" value="' + esc(p.date || '') + '"></div>' +
+    '<div class="field"><label>সময়</label><input type="time" id="fTime" value="' + esc(p.time || '') + '"></div></div>' +
+    '<div class="two-col">' +
+    '<div class="field"><label>স্থান</label><input type="text" id="fVenue" value="' + esc(p.venue) + '"></div>' +
+    '<div class="field"><label>ঠিকানা</label><input type="text" id="fAddress" value="' + esc(p.address) + '"></div></div>' +
+    '<div class="field"><label>প্রধান অতিথি</label><input type="text" id="fChief" value="' + esc(p.chiefGuest) + '"></div>' +
+    '<div class="field"><label>পোস্টারের Link</label><input type="text" id="fPoster" value="' + esc(p.posterLink) + '" placeholder="https://…"></div>' +
+    '<div class="field"><label>অথবা পোস্টারের ছবি Upload করুন</label>' +
+    '<input type="file" id="fPosterFile" accept="image/*"> <span class="hint" id="posterStatus"></span></div>' +
+    '<div class="field"><label>কে কে যাবে (Employee List থেকে select করুন)</label>' + picker + '</div>' +
+    '<div class="field"><label>Reminder (কত দিন আগে, কয়টায়)</label><div id="remRows">' +
+    (p.reminders || []).map(reminderRowHtml).join('') + '</div>' +
+    '<button class="btn btn-small" id="btnAddReminder" type="button">+ Reminder যোগ করুন</button></div>' +
+    '<div class="field"><label>Note</label><textarea id="fNote" rows="2">' + esc(p.note) + '</textarea></div>' +
+    '<div class="modal-actions"><button class="btn" id="fCancel" type="button">বাতিল</button>' +
+    '<button class="btn btn-primary" id="fSave" type="button">Save করুন</button></div>');
+
+  $('fCancel').addEventListener('click', closeModal);
+  $('btnAddReminder').addEventListener('click', () => {
+    $('remRows').insertAdjacentHTML('beforeend', reminderRowHtml({ daysBefore: 2, time: '09:00' }));
+    bindReminderDeletes();
+  });
+  bindReminderDeletes();
+  const attSearch = $('attSearch');
+  if (attSearch) attSearch.addEventListener('input', () => {
+    const q = attSearch.value.toLowerCase();
+    document.querySelectorAll('#attPicker label').forEach((lab) => {
+      lab.style.display = lab.dataset.search.includes(q) ? '' : 'none';
+    });
+  });
+  $('fPosterFile').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    $('posterStatus').textContent = 'Upload হচ্ছে…';
+    try {
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      const data = await api('/api/upload-poster', {
+        method: 'POST',
+        body: JSON.stringify({ imageBase64: base64, name: file.name.replace(/\.[^.]+$/, '') })
+      });
+      $('fPoster').value = data.url;
+      $('posterStatus').textContent = '✅ Upload হয়েছে, link বসে গেছে।';
+    } catch (err) {
+      $('posterStatus').textContent = '';
+      toast(err.message, true);
+    }
+  });
+
+  $('fSave').addEventListener('click', async () => {
+    const reminders = Array.from(document.querySelectorAll('#remRows .reminder-row')).map((row) => ({
+      daysBefore: Number(row.querySelector('.rem-days').value),
+      time: row.querySelector('.rem-time').value
+    }));
+    const body = {
+      association: $('fAssociation').value, event: $('fEvent').value,
+      date: $('fDate').value, time: $('fTime').value,
+      venue: $('fVenue').value, address: $('fAddress').value,
+      chiefGuest: $('fChief').value, posterLink: $('fPoster').value,
+      attendeeCodes: Array.from(document.querySelectorAll('.att-check:checked')).map((c) => c.value),
+      reminders, note: $('fNote').value
+    };
+    try {
+      if (isNew) {
+        body.code = $('fCode').value.trim();
+        await api('/api/picnics', { method: 'POST', body: JSON.stringify(body) });
+        toast('নতুন পিকনিক যোগ হয়েছে।');
+      } else {
+        await api('/api/picnics/' + encodeURIComponent(p.code), { method: 'PUT', body: JSON.stringify(body) });
+        toast('পিকনিক update হয়েছে।');
+      }
+      closeModal();
+      await loadData();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+function bindReminderDeletes() {
+  document.querySelectorAll('.rem-del').forEach((b) => {
+    b.onclick = () => b.closest('.reminder-row').remove();
+  });
+}
+async function deletePicnic(code) {
+  const p = state.picnics.find((x) => x.code === code);
+  if (!await confirmModal('"' + (p ? (p.event || p.association) : code) + '" পিকনিকটা মুছে ফেলবেন?', 'হ্যাঁ, মুছুন')) return;
+  try {
+    await api('/api/picnics/' + encodeURIComponent(code), { method: 'DELETE' });
+    toast('পিকনিক মুছে ফেলা হয়েছে।');
+    await loadData();
+  } catch (err) { toast(err.message, true); }
+}
+
+/* ---------- Employee form ---------- */
+function openEmployeeForm(e) {
+  const isNew = !e;
+  e = e || { code: '', name: '', mobile: '', designation: '' };
+  openModal('<h3>' + (isNew ? 'নতুন Employee যোগ করুন' : 'Employee Edit করুন (' + esc(e.code) + ')') + '</h3>' +
+    (isNew ? '<div class="field"><label>Code (যেমন EMP-001)</label><input type="text" id="eCode" value=""></div>' : '') +
+    '<div class="field"><label>নাম</label><input type="text" id="eName" value="' + esc(e.name) + '"></div>' +
+    '<div class="field"><label>মোবাইল নম্বর</label><input type="text" id="eMobile" value="' + esc(e.mobile) + '"></div>' +
+    '<div class="field"><label>পদবী</label><input type="text" id="eDesignation" value="' + esc(e.designation) + '"></div>' +
+    '<div class="modal-actions"><button class="btn" id="eCancel" type="button">বাতিল</button>' +
+    '<button class="btn btn-primary" id="eSave" type="button">Save করুন</button></div>');
+  $('eCancel').addEventListener('click', closeModal);
+  $('eSave').addEventListener('click', async () => {
+    const body = { name: $('eName').value, mobile: $('eMobile').value, designation: $('eDesignation').value };
+    try {
+      if (isNew) {
+        body.code = $('eCode').value.trim();
+        await api('/api/employees', { method: 'POST', body: JSON.stringify(body) });
+        toast('নতুন employee যোগ হয়েছে।');
+      } else {
+        await api('/api/employees/' + encodeURIComponent(e.code), { method: 'PUT', body: JSON.stringify(body) });
+        toast('Employee update হয়েছে।');
+      }
+      closeModal();
+      await loadData();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+async function deleteEmployee(code) {
+  const e = employeeByCode(code);
+  if (!await confirmModal('"' + (e ? e.name : code) + '"-কে employee list থেকে মুছে ফেলবেন?', 'হ্যাঁ, মুছুন')) return;
+  try {
+    await api('/api/employees/' + encodeURIComponent(code), { method: 'DELETE' });
+    toast('Employee মুছে ফেলা হয়েছে।');
+    await loadData();
+  } catch (err) { toast(err.message, true); }
+}
+
+/* ---------- Excel export / import ---------- */
+const PICNIC_COLUMNS = ['Code', 'Association', 'Event', 'Date', 'Time', 'Venue', 'Address',
+  'Chief Guest', 'Poster Link', 'Attendee Codes', 'Reminders', 'Note'];
+const EMPLOYEE_COLUMNS = ['Code', 'Name', 'Mobile', 'Designation'];
+
+function exportExcel() {
+  if (typeof XLSX === 'undefined') { toast('Excel library লোড হয়নি। Internet আছে কিনা দেখুন।', true); return; }
+  const picnicRows = sortDated(state.picnics).map((p) => ({
+    'Code': p.code, 'Association': p.association || '', 'Event': p.event || '',
+    'Date': p.date || '', 'Time': p.time || '', 'Venue': p.venue || '',
+    'Address': p.address || '', 'Chief Guest': p.chiefGuest || '',
+    'Poster Link': p.posterLink || '',
+    'Attendee Codes': (p.attendeeCodes || []).join(', '),
+    'Reminders': L.formatReminders(p.reminders || []),
+    'Note': p.note || ''
+  }));
+  const employeeRows = state.employees.map((e) => ({
+    'Code': e.code, 'Name': e.name || '', 'Mobile': e.mobile || '', 'Designation': e.designation || ''
+  }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,
+    XLSX.utils.json_to_sheet(picnicRows, { header: PICNIC_COLUMNS }), 'Picnics');
+  XLSX.utils.book_append_sheet(wb,
+    XLSX.utils.json_to_sheet(employeeRows, { header: EMPLOYEE_COLUMNS }), 'Employees');
+  XLSX.writeFile(wb, 'acl-picnic-export.xlsx');
+  toast('Excel export হয়েছে।');
+}
+
+function cellText(v) { return v === undefined || v === null ? '' : String(v).trim(); }
+
+/* Convert one Excel picnic row to API shape; blank cells stay blank (preserve rule). */
+function picnicRowFromExcel(r) {
+  const rawDate = r['Date'];
+  const rawTime = r['Time'];
+  return {
+    code: cellText(r['Code']),
+    association: cellText(r['Association']),
+    event: cellText(r['Event']),
+    date: cellText(rawDate).toUpperCase() === 'CLEAR' ? 'CLEAR' : L.normalizeDate(rawDate),
+    time: cellText(rawTime).toUpperCase() === 'CLEAR' ? 'CLEAR' : L.normalizeTime(rawTime),
+    venue: cellText(r['Venue']),
+    address: cellText(r['Address']),
+    chiefGuest: cellText(r['Chief Guest']),
+    posterLink: cellText(r['Poster Link']),
+    attendeeCodes: cellText(r['Attendee Codes']).toUpperCase() === 'CLEAR'
+      ? 'CLEAR' : L.parseAttendeeCodes(r['Attendee Codes']),
+    reminders: cellText(r['Reminders']).toUpperCase() === 'CLEAR'
+      ? 'CLEAR' : L.parseReminders(r['Reminders']),
+    note: cellText(r['Note'])
+  };
+}
+function employeeRowFromExcel(r) {
+  return {
+    code: cellText(r['Code']), name: cellText(r['Name']),
+    mobile: cellText(r['Mobile']), designation: cellText(r['Designation'])
+  };
+}
+function displayValue(field, v) {
+  if (field === 'reminders') return L.formatReminders(v || []) || '(খালি)';
+  if (field === 'attendeeCodes') return (v || []).join(', ') || '(খালি)';
+  return v === '' || v === undefined || v === null ? '(খালি)' : String(v);
+}
+
+async function handleImportFile(file) {
+  if (typeof XLSX === 'undefined') { toast('Excel library লোড হয়নি। Internet আছে কিনা দেখুন।', true); return; }
+  let picnicRows = [], employeeRows = [];
+  try {
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+    const picnicSheet = wb.Sheets['Picnics'] || wb.Sheets[wb.SheetNames[0]];
+    const employeeSheet = wb.Sheets['Employees'];
+    if (!picnicSheet && !employeeSheet) throw new Error('Excel-এ Picnics বা Employees sheet পাওয়া যায়নি।');
+    if (picnicSheet) {
+      picnicRows = XLSX.utils.sheet_to_json(picnicSheet, { defval: '' })
+        .filter((r) => cellText(r['Code']) !== '')
+        .map(picnicRowFromExcel);
+    }
+    if (employeeSheet) {
+      employeeRows = XLSX.utils.sheet_to_json(employeeSheet, { defval: '' })
+        .filter((r) => cellText(r['Code']) !== '')
+        .map(employeeRowFromExcel);
+    }
+  } catch (err) {
+    toast('Excel পড়া যায়নি: ' + err.message, true);
+    return;
+  }
+  if (!picnicRows.length && !employeeRows.length) {
+    toast('Excel-এ Code দেওয়া কোনো row পাওয়া যায়নি।', true);
+    return;
+  }
+  showImportPreview(picnicRows, employeeRows);
+}
+
+function showImportPreview(picnicRows, employeeRows) {
+  const warnings = [];
+  const rowsHtml = [];
+
+  employeeRows.forEach((row) => {
+    const existing = employeeByCode(row.code);
+    const merged = L.mergeFields(existing, row, L.EMPLOYEE_FIELDS);
+    const changed = L.changedFields(existing, merged, L.EMPLOYEE_FIELDS);
+    rowsHtml.push('<tr><td>Employee</td><td>' + esc(row.code) + '</td><td>' +
+      (existing ? 'Update' : '<b>নতুন</b>') + '</td><td>' +
+      (changed.length
+        ? changed.map((f) => esc(FIELD_LABELS[f]) + ': ' + esc(displayValue(f, merged[f]))).join('<br>')
+        : 'কোনো বদল নেই') + '</td></tr>');
+  });
+
+  picnicRows.forEach((row) => {
+    const existing = state.picnics.find((p) => p.code === row.code);
+    const merged = L.mergeFields(existing, row, L.PICNIC_FIELDS);
+    const changed = L.changedFields(existing, merged, L.PICNIC_FIELDS);
+    const dup = L.findDuplicate(state.picnics.concat(
+      picnicRows.filter((r) => r.code !== row.code).map((r) => {
+        const ex = state.picnics.find((p) => p.code === r.code);
+        return Object.assign({ code: r.code }, L.mergeFields(ex, r, L.PICNIC_FIELDS));
+      })), Object.assign({ code: row.code }, merged));
+    if (dup) warnings.push('⚠️ ' + row.code + ': একই সমিতি ও একই তারিখের আরেকটা পিকনিক আছে (' +
+      dup.code + ')। Duplicate কিনা দেখে নিন।');
+    rowsHtml.push('<tr><td>পিকনিক</td><td>' + esc(row.code) + '</td><td>' +
+      (existing ? 'Update' : '<b>নতুন</b>') + '</td><td>' +
+      (changed.length
+        ? changed.map((f) => esc(FIELD_LABELS[f]) + ': ' + esc(displayValue(f, merged[f]))).join('<br>')
+        : 'কোনো বদল নেই') + '</td></tr>');
+  });
+
+  openModal('<h3>Excel Import Preview</h3>' +
+    '<p class="hint">Blank ঘর আগের তথ্য বদলাবে না। নিচে শুধু যা বদলাবে তাই দেখানো হচ্ছে।</p>' +
+    warnings.map((w) => '<div class="warn">' + esc(w) + '</div>').join('') +
+    '<div style="overflow-x:auto"><table class="preview-table"><thead><tr>' +
+    '<th>ধরন</th><th>Code</th><th>নতুন / Update</th><th>যা বদলাবে</th></tr></thead>' +
+    '<tbody>' + rowsHtml.join('') + '</tbody></table></div>' +
+    '<div class="modal-actions"><button class="btn" id="impCancel" type="button">বাতিল</button>' +
+    '<button class="btn btn-primary" id="impGo" type="button">Confirm Import</button></div>');
+  $('impCancel').addEventListener('click', closeModal);
+  $('impGo').addEventListener('click', async () => {
+    try {
+      const data = await api('/api/import', {
+        method: 'POST',
+        body: JSON.stringify({ picnics: picnicRows, employees: employeeRows })
+      });
+      closeModal();
+      toast('Import হয়েছে: পিকনিক নতুন ' + bnNum(data.picnicsNew) + ', update ' + bnNum(data.picnicsUpdated) +
+        '; employee নতুন ' + bnNum(data.employeesNew) + ', update ' + bnNum(data.employeesUpdated) + '।');
+      await loadData();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+/* ---------- PDF (print view) ---------- */
+function printPdf() {
+  const list = sortDated(state.picnics);
+  $('printArea').innerHTML = '<h1>🌳 ACL Picnic — বনভোজন তালিকা</h1>' +
+    list.map((p) => '<div class="print-item">' +
+      '<h3>' + esc(p.event || 'বনভোজন') + '</h3>' +
+      '<div>' + esc(p.association) + '</div>' +
+      '<div><b>তারিখ:</b> ' + (p.date ? esc(formatDateBn(p.date)) : 'তারিখ দেওয়া হয়নি') +
+      (p.time ? ' · <b>সময়:</b> ' + esc(formatTimeBn(p.time)) : '') + '</div>' +
+      (p.venue ? '<div><b>স্থান:</b> ' + esc(p.venue) + (p.address ? ', ' + esc(p.address) : '') + '</div>' : '') +
+      (p.chiefGuest ? '<div><b>প্রধান অতিথি:</b> ' + esc(p.chiefGuest) + '</div>' : '') +
+      ((p.attendees || []).length
+        ? '<div><b>কে কে যাবে:</b><ul>' + p.attendees.map((a) =>
+          '<li>' + esc(a.name) + (a.designation ? ' — ' + esc(a.designation) : '') +
+          (a.mobile ? ' · ' + esc(bnNum(a.mobile)) : '') + '</li>').join('') + '</ul></div>'
+        : '') +
+      (p.note ? '<div><b>Note:</b> ' + esc(p.note) + '</div>' : '') +
+      '</div>').join('');
+  window.print();
+}
+
+/* ---------- Init ---------- */
+$('btnAdmin').addEventListener('click', openLogin);
+$('btnLogout').addEventListener('click', async () => {
+  try { await api('/api/logout', { method: 'POST', body: '{}' }); } catch (e) { /* ignore */ }
+  toast('Logout হয়েছে।');
+  await loadData();
+});
+$('btnPdf').addEventListener('click', printPdf);
+$('btnAddPicnic').addEventListener('click', () => openPicnicForm(null));
+$('btnAddEmployee').addEventListener('click', () => openEmployeeForm(null));
+$('btnExport').addEventListener('click', exportExcel);
+$('importFile').addEventListener('change', (e) => {
+  if (e.target.files[0]) handleImportFile(e.target.files[0]);
+  e.target.value = '';
+});
+$('searchBox').addEventListener('input', (e) => { state.search = e.target.value.trim(); renderCards(); });
+document.querySelectorAll('.tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+    tab.classList.add('active');
+    ['picnics', 'employees', 'excel'].forEach((name) => {
+      $('tab-' + name).classList.toggle('hidden', name !== tab.dataset.tab);
+    });
+  });
+});
+loadData();

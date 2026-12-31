@@ -1,0 +1,1 @@
+{"dependencies":{"mongodb":"^6.0.0"},"description":"ACL picnic / bonbhojon list with public view, admin panel, employee list, Excel import/export and PDF print.","engines":{"node":">=18"},"name":"acl-picnic","private":true,"version":"1.0.0"}
