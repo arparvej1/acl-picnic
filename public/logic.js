@@ -239,6 +239,41 @@
     return null;
   }
 
+  /* Excel import sheet detection. Headers are the strongest signal, so an
+     Employees sheet can never be read as picnics just because it is the
+     first/only sheet (or even if it was renamed to "Picnics"), and vice
+     versa. The sheet name is only a fallback when headers are not clear,
+     and to break the tie when a sheet somehow has both header sets. */
+  function normalizeHeader(h) {
+    return String(h === undefined || h === null ? '' : h).trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+  function classifyImportSheet(name, headers) {
+    var hs = {};
+    (headers || []).forEach(function (h) { hs[normalizeHeader(h)] = true; });
+    var named = normalizeHeader(name);
+    var namedType = named === 'picnics' ? 'picnics'
+      : named === 'employees' ? 'employees' : null;
+    var picnicHeaders = !!hs['code'] && !!(hs['association'] || hs['event']);
+    var employeeHeaders = !!hs['code'] && !!hs['name'] &&
+      !!(hs['mobile'] || hs['designation']);
+    if (picnicHeaders && employeeHeaders) return namedType;
+    if (picnicHeaders) return 'picnics';
+    if (employeeHeaders) return 'employees';
+    return namedType;
+  }
+  /* sheets: [{name, headers}] -> {picnicSheet, employeeSheet} holding the
+     chosen sheet objects (or null). One sheet is never chosen for both. */
+  function selectImportSheets(sheets) {
+    var picnicSheet = null;
+    var employeeSheet = null;
+    (sheets || []).forEach(function (sheet) {
+      var type = classifyImportSheet(sheet && sheet.name, sheet && sheet.headers);
+      if (type === 'picnics' && !picnicSheet) picnicSheet = sheet;
+      if (type === 'employees' && !employeeSheet) employeeSheet = sheet;
+    });
+    return { picnicSheet: picnicSheet, employeeSheet: employeeSheet };
+  }
+
   return {
     PICNIC_FIELDS: PICNIC_FIELDS,
     EMPLOYEE_FIELDS: EMPLOYEE_FIELDS,
@@ -259,6 +294,8 @@
     normalizeSlug: normalizeSlug,
     slugifyHint: slugifyHint,
     autoSlugBase: autoSlugBase,
-    uniqueSlug: uniqueSlug
+    uniqueSlug: uniqueSlug,
+    classifyImportSheet: classifyImportSheet,
+    selectImportSheets: selectImportSheets
   };
 });

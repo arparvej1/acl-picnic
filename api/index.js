@@ -87,8 +87,12 @@ function normalizePicnicForm(body) {
     note: str(body.note)
   };
 }
-function validatePicnic(p) {
-  if (!p.association && !p.event) throw new Error('সমিতির নাম বা অনুষ্ঠানের নাম অন্তত একটা দিতে হবে।');
+function validatePicnic(p, code) {
+  if (!str(p.association) && !str(p.event)) {
+    throw new Error((code ? code + ' row: ' : '') +
+      'সমিতির নাম (Association) বা অনুষ্ঠানের নাম (Event) অন্তত একটা দিতে হবে। ' +
+      'শুধু Code/Slug দিয়ে পিকনিক তৈরি হবে না; এটা employee-র row হলে Employees sheet-এ দিন।');
+  }
   logic.parsePosterLinks(p.posterLinks !== undefined ? p.posterLinks : p.posterLink);
 }
 
@@ -96,6 +100,13 @@ function validatePicnic(p) {
    preserve existing values; CLEAR passes through untouched. */
 function normalizePicnicImportRow(row) {
   const out = { code: cleanCode(row.code, 'Picnic Code') };
+  // An employee-shaped row (Name/Mobile/Designation, no Association/Event)
+  // must never become a slug-only picnic, even if a client sends it as one.
+  if (!str(row.association) && !str(row.event) &&
+      (str(row.name) || str(row.mobile) || str(row.designation))) {
+    throw new Error(out.code + ' row-টা employee-র তথ্য মনে হচ্ছে (Name/Mobile/Designation আছে, ' +
+      'Association/Event নেই)। এটা Employees sheet-এ দিয়ে আবার import করুন।');
+  }
   out.slug = str(row.slug).toUpperCase() === 'CLEAR' ? 'CLEAR' : logic.normalizeSlug(row.slug);
   const textFields = ['association', 'event', 'venue', 'address', 'chiefGuest', 'note'];
   textFields.forEach((f) => { out[f] = str(row[f]); });
@@ -115,12 +126,17 @@ function normalizePicnicImportRow(row) {
   return out;
 }
 function normalizeEmployeeImportRow(row) {
-  return {
+  const out = {
     code: cleanCode(row.code, 'Employee Code'),
     name: str(row.name),
     mobile: str(row.mobile),
     designation: str(row.designation)
   };
+  if (!out.name && (str(row.association) || str(row.event))) {
+    throw new Error(out.code + ' row-টা পিকনিকের তথ্য মনে হচ্ছে (Association/Event আছে, ' +
+      'employee-র Name নেই)। এটা Picnics sheet-এ দিয়ে আবার import করুন।');
+  }
+  return out;
 }
 
 
@@ -314,7 +330,7 @@ module.exports = async (req, res) => {
           const merged = logic.mergeFields(existing, row, logic.PICNIC_FIELDS);
           merged.posterLinks = logic.parsePosterLinks(merged.posterLinks);
           merged.posterLink = merged.posterLinks[0] || '';
-          validatePicnic(merged);
+          validatePicnic(merged, row.code);
           merged.slug = resolveSlug(merged.slug, row.code, merged.date, takenByCode);
           // This row now owns its slug; free its previous slug if changed.
           Object.keys(takenByCode).forEach((sl) => {

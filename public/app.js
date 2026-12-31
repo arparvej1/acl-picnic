@@ -576,9 +576,21 @@ async function handleImportFile(file) {
   try {
     const buf = await file.arrayBuffer();
     const wb = XLSX.read(buf, { type: 'array', cellDates: true });
-    const picnicSheet = wb.Sheets['Picnics'] || wb.Sheets[wb.SheetNames[0]];
-    const employeeSheet = wb.Sheets['Employees'];
-    if (!picnicSheet && !employeeSheet) throw new Error('Excel-এ Picnics বা Employees sheet পাওয়া যায়নি।');
+    // Detect each sheet by its headers (sheet name only as fallback), so an
+    // Employees-only file imports employees only — never also as picnics.
+    const sheetInfos = wb.SheetNames.map((name) => {
+      const sheet = wb.Sheets[name];
+      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+      return { name, sheet, headers: rows.length ? rows[0] : [] };
+    });
+    const picked = L.selectImportSheets(sheetInfos);
+    const picnicSheet = picked.picnicSheet && picked.picnicSheet.sheet;
+    const employeeSheet = picked.employeeSheet && picked.employeeSheet.sheet;
+    if (!picnicSheet && !employeeSheet) {
+      throw new Error('Excel-এ পিকনিক বা employee-র sheet চেনা যায়নি। ' +
+        'Picnics sheet-এ Code, Association, Event header, আর Employees sheet-এ ' +
+        'Code, Name, Mobile, Designation header থাকতে হবে।');
+    }
     if (picnicSheet) {
       picnicRows = XLSX.utils.sheet_to_json(picnicSheet, { defval: '' })
         .filter((r) => cellText(r['Code']) !== '')
