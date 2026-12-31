@@ -49,12 +49,18 @@ function pageShell(headExtra, bodyHtml) {
   return '<!DOCTYPE html>\n<html lang="bn">\n<head>\n<meta charset="utf-8">\n' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
     headExtra +
+    '<link rel="icon" type="image/png" href="/favicon.png">\n' +
+    '<link rel="apple-touch-icon" href="/favicon.png">\n' +
     '<link rel="stylesheet" href="/styles.css">\n</head>\n<body>\n' +
-    '<header class="topbar"><div class="wrap topbar-inner"><div>' +
-    '<h1>🌳 ACL Picnic</h1><p class="subtitle">বনভোজন ও মিলন মেলার তালিকা</p></div>' +
+    '<header class="topbar"><div class="wrap topbar-inner">' +
+    '<a class="brand" href="/"><img class="brand-logo" src="/logo.png" ' +
+    'alt="ACL Electrical logo"><span><h1>ACL Picnic</h1>' +
+    '<p class="subtitle">বনভোজন ও মিলন মেলার তালিকা</p></span></a>' +
     '<div class="top-actions"><a class="btn" href="/">সব পিকনিক</a></div></div></header>\n' +
     '<main class="wrap">' + bodyHtml + '</main>\n' +
-    '<footer class="wrap site-footer"><a href="/login">Admin Login</a></footer>\n' +
+    '<footer class="wrap site-footer">' +
+    '<img class="footer-logo" src="/logo.png" alt="ACL Electrical logo">' +
+    '<div><a href="/login">Admin Login</a></div></footer>\n' +
     '</body>\n</html>';
 }
 
@@ -112,6 +118,8 @@ module.exports = async (req, res) => {
     const canonical = originOf(req) + '/picnic/' + p.slug;
     const images = logic.getPosterLinks(p);
     const mainImage = images[0] || '';
+    // No poster: fall back to the ACL Electrical logo for sharing.
+    const shareImage = mainImage || (originOf(req) + '/logo.png');
 
     const head =
       '<title>' + esc(title) + ' — ACL Picnic</title>\n' +
@@ -122,11 +130,11 @@ module.exports = async (req, res) => {
       '<meta property="og:title" content="' + esc(title) + '">\n' +
       '<meta property="og:description" content="' + esc(description) + '">\n' +
       '<meta property="og:url" content="' + esc(canonical) + '">\n' +
-      (mainImage ? '<meta property="og:image" content="' + esc(mainImage) + '">\n' : '') +
+      '<meta property="og:image" content="' + esc(shareImage) + '">\n' +
       '<meta name="twitter:card" content="' + (mainImage ? 'summary_large_image' : 'summary') + '">\n' +
       '<meta name="twitter:title" content="' + esc(title) + '">\n' +
       '<meta name="twitter:description" content="' + esc(description) + '">\n' +
-      (mainImage ? '<meta name="twitter:image" content="' + esc(mainImage) + '">\n' : '') +
+      '<meta name="twitter:image" content="' + esc(shareImage) + '">\n' +
       '<script type="application/ld+json">' + JSON.stringify({
         '@context': 'https://schema.org',
         '@type': 'Event',

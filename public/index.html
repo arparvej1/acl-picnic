@@ -11,7 +11,11 @@
 <meta property="og:title" content="ACL Picnic — বনভোজন ও মিলন মেলার তালিকা">
 <meta property="og:description" content="সব বনভোজন ও মিলন মেলার তারিখ, স্থান, পোস্টার আর কে কে যাবে — এক জায়গায়।">
 <meta property="og:url" content="https://acl-picnic.vercel.app/">
+<meta property="og:image" content="https://acl-picnic.vercel.app/logo.png">
 <meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://acl-picnic.vercel.app/logo.png">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/favicon.png">
 <meta name="twitter:title" content="ACL Picnic — বনভোজন ও মিলন মেলার তালিকা">
 <meta name="twitter:description" content="সব বনভোজন ও মিলন মেলার তারিখ, স্থান, পোস্টার আর কে কে যাবে — এক জায়গায়।">
 <link rel="stylesheet" href="/styles.css">
@@ -19,10 +23,13 @@
 <body>
 <header class="topbar">
   <div class="wrap topbar-inner">
-    <div>
-      <h1>🌳 ACL Picnic</h1>
-      <p class="subtitle">বনভোজন ও মিলন মেলার তালিকা</p>
-    </div>
+    <a class="brand" href="/">
+      <img class="brand-logo" src="/logo.png" alt="ACL Electrical logo">
+      <span>
+        <h1>ACL Picnic</h1>
+        <p class="subtitle">বনভোজন ও মিলন মেলার তালিকা</p>
+      </span>
+    </a>
     <div class="top-actions">
       <button id="btnPdf" class="btn" type="button">🖨️ PDF</button>
       <a id="btnDashboard" class="btn btn-primary hidden" href="/dashboard">Dashboard</a>
@@ -33,6 +40,7 @@
 
 <main class="wrap" id="appMain">
   <section id="loginSection" class="login-card hidden">
+    <img class="login-logo" src="/logo.png" alt="ACL Electrical logo">
     <h2>🔐 Admin Login</h2>
     <p class="hint">Dashboard-এ ঢুকতে username আর password দিন।</p>
     <div class="field"><label for="loginUsername">Username</label>
@@ -46,7 +54,7 @@
 
   <section id="adminPanel" class="admin-panel hidden">
     <div class="admin-head">
-      <h2>Dashboard</h2>
+      <h2 class="admin-title"><img class="admin-logo" src="/logo.png" alt="ACL Electrical logo"> Dashboard</h2>
       <nav class="tabs">
         <a class="tab" data-tab="overview" href="/dashboard">সারসংক্ষেপ</a>
         <a class="tab" data-tab="picnics" href="/dashboard/picnics">পিকনিক</a>
@@ -87,7 +95,9 @@
       <p class="hint">Bot-এ (<b>@aclelectrical_bot</b>) যে কেউ Start দিলেই approval ছাড়া
       subscriber হয়ে যাবে, নাম/mobile না দিলেও। তাদের কাছে এখান থেকে notice পাঠানো যাবে —
       একজনকে, select করা কয়েকজনকে, অথবা সবাইকে একসাথে (bulk)।
-      পিকনিকের reminder আগের মতোই শুধু select করা employee attendee-রাই পাবেন।</p>
+      পিকনিকের reminder আগের মতোই শুধু select করা employee attendee-রাই পাবেন।
+      কোনো subscriber আসলে employee হলে তার পাশের <b>"Employee connect করুন"</b> button দিয়ে
+      manually ওই employee-র সাথে connect করে দেওয়া যাবে।</p>
       <div class="field">
         <label>কাদের কাছে পাঠাবেন?</label>
         <label class="radio-inline"><input type="radio" name="noticeAudience" value="subscribers" checked> Subscriber</label>
@@ -188,7 +198,8 @@
 </main>
 
 <footer class="wrap site-footer">
-  <a id="footerAdminLink" href="/login">Admin Login</a>
+  <img class="footer-logo" src="/logo.png" alt="ACL Electrical logo">
+  <div><a id="footerAdminLink" href="/login">Admin Login</a></div>
 </footer>
 
 <div id="printArea" class="print-only"></div>

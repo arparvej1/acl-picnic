@@ -137,7 +137,18 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
   a confirmation modal with recipient count and preview, sent/failed
   report, blocked marking when Telegram returns 403, and a recent
   notice history (`noticeLog`). Subscribers are admin-only and never
-  appear in the public API.
+  appear in the public API. A subscriber who is actually an employee
+  can be linked manually from the Subscriber page ("Employee connect
+  করুন" → searchable employee picker → confirmation modal): replace
+  (employee already connected to another Telegram) and move
+  (subscriber already linked to another employee) conflicts and a
+  mobile-number mismatch are warned about before confirming, and the
+  link can be removed again ("Connect বাদ দিন"). After linking, the
+  employee counts as Telegram-connected everywhere.
+- **Branding:** the ACL Electrical logo (`public/logo.png`) is shown
+  in the site header, login card, dashboard header, picnic detail
+  header/footer and site footer; `public/favicon.png` is the favicon,
+  and the logo is the `og:image` fallback when a picnic has no poster.
 
 ## Screenshots
 

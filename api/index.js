@@ -872,6 +872,97 @@ module.exports = async (req, res) => {
       return send(res, 200, { ok: true, subscribers,
         notices: notices.slice(0, 20) });
     }
+    /* Manual admin linking: a registered subscriber (connected user)
+       can be connected to an employee from the dashboard — "this
+       Telegram user is such-and-such employee". After linking the
+       employee counts as Telegram-connected everywhere (employee
+       list, picnic reminders, notice dedupe). Conflicts need the
+       admin's explicit confirmation flags from the modal:
+       replace = employee already connected to a different Telegram,
+       move = subscriber already linked to a different employee. */
+    if (parts[0] === 'subscribers' && parts[1] === 'link' && method === 'POST') {
+      const body = await readBody(req);
+      const chatId = str(body.telegramChatId);
+      if (!logic.isValidTelegramChatId(chatId)) {
+        return fail(res, 400, 'Subscriber বেছে নিন, তারপর employee connect করুন।');
+      }
+      const employeeCode = cleanCode(body.employeeCode, 'Employee Code');
+      const subscriber = await database.collection('subscribers')
+        .findOne({ telegramChatId: chatId });
+      if (!subscriber) return fail(res, 404, 'এই subscriber-কে পাওয়া যায়নি।');
+      const employee = await database.collection('employees')
+        .findOne({ code: employeeCode });
+      if (!employee) return fail(res, 404, 'এই employee-কে পাওয়া যায়নি।');
+      const warnings = logic.subscriberLinkWarnings(subscriber, employee);
+      if (warnings.includes('replace') && body.replace !== true) {
+        return fail(res, 409, employee.name + ' আগেই অন্য একটা Telegram-এর সাথে ' +
+          'connect করা আছেন। বদলে এই subscriber-কে connect করতে হলে ' +
+          'নিশ্চিত করে আবার চেষ্টা করুন।');
+      }
+      if (warnings.includes('move') && body.move !== true) {
+        return fail(res, 409, 'এই subscriber আগেই অন্য employee (' +
+          subscriber.employeeCode + ')-এর সাথে connect করা আছেন। ' +
+          'সরিয়ে এই employee-র সাথে connect করতে হলে নিশ্চিত করে আবার চেষ্টা করুন।');
+      }
+      const now = new Date();
+      // Clear the subscriber's previous employee (move) and any other
+      // employee still pointing at this Telegram chat.
+      await database.collection('employees').updateMany(
+        { $or: [
+          ...(subscriber.employeeCode &&
+              subscriber.employeeCode !== employeeCode
+            ? [{ code: subscriber.employeeCode }] : []),
+          { telegramChatId: chatId, code: { $ne: employeeCode } }
+        ] },
+        { $set: { telegramChatId: '', telegramUsername: '',
+          telegramConnectedAt: null, updatedAt: now } });
+      // Clear the employee's previous subscriber (replace).
+      if (employee.telegramChatId &&
+          String(employee.telegramChatId) !== chatId) {
+        await database.collection('subscribers').updateOne(
+          { telegramChatId: String(employee.telegramChatId),
+            employeeCode },
+          { $set: { employeeCode: '', updatedAt: now } });
+      }
+      await database.collection('employees').updateOne(
+        { code: employeeCode },
+        { $set: { telegramChatId: chatId,
+          telegramUsername: str(subscriber.telegramUsername),
+          telegramConnectedAt: now, updatedAt: now } });
+      const subSet = { employeeCode, linkedBy: 'admin-manual',
+        linkedAt: now, updatedAt: now };
+      if (!str(subscriber.mobile) && str(employee.mobile)) {
+        subSet.mobile = str(employee.mobile);
+      }
+      await database.collection('subscribers').updateOne(
+        { telegramChatId: chatId }, { $set: subSet });
+      return send(res, 200, { ok: true, employeeCode,
+        employeeName: employee.name, warnings });
+    }
+    if (parts[0] === 'subscribers' && parts[1] === 'unlink' && method === 'POST') {
+      const body = await readBody(req);
+      const chatId = str(body.telegramChatId);
+      if (!logic.isValidTelegramChatId(chatId)) {
+        return fail(res, 400, 'Subscriber বেছে নিন, তারপর connect বাদ দিন।');
+      }
+      const subscriber = await database.collection('subscribers')
+        .findOne({ telegramChatId: chatId });
+      if (!subscriber) return fail(res, 404, 'এই subscriber-কে পাওয়া যায়নি।');
+      const now = new Date();
+      await database.collection('employees').updateMany(
+        { $or: [
+          ...(subscriber.employeeCode
+            ? [{ code: subscriber.employeeCode }] : []),
+          { telegramChatId: chatId }
+        ] },
+        { $set: { telegramChatId: '', telegramUsername: '',
+          telegramConnectedAt: null, updatedAt: now } });
+      await database.collection('subscribers').updateOne(
+        { telegramChatId: chatId },
+        { $set: { employeeCode: '', linkedBy: '', linkedAt: null,
+          updatedAt: now } });
+      return send(res, 200, { ok: true });
+    }
     if (parts[0] === 'notice' && parts[1] === 'send' && method === 'POST') {
       const cfg = telegramConfig();
       if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');

@@ -890,20 +890,37 @@ function renderRecipients() {
           const id = String(s.telegramChatId);
           const joined = s.joinedAt
             ? new Date(s.joinedAt).toLocaleDateString('bn-BD') : '';
-          return '<label class="admin-row recipient-row">' +
+          const linkedEmp = s.employeeCode
+            ? state.employees.find((e) => e.code === s.employeeCode) : null;
+          const linkedText = s.employeeCode
+            ? ' · 🔗 Employee: ' + esc(linkedEmp ? linkedEmp.name : s.employeeCode) +
+              (linkedEmp ? ' (' + esc(linkedEmp.code) + ')' : '')
+            : ' · Employee-এর সাথে connect করা হয়নি';
+          return '<div class="admin-row recipient-row">' +
             '<input type="checkbox" data-sub-check="' + esc(id) + '"' +
             (state.selectedSubs.has(id) ? ' checked' : '') +
             (s.status === 'blocked' ? ' disabled' : '') + '>' +
-            '<span><span class="title">' + esc(L.subscriberDisplayName(s)) + '</span>' +
+            '<span class="recipient-main"><span class="title">' +
+            esc(L.subscriberDisplayName(s)) + '</span>' +
             '<span class="sub">' +
             (s.telegramUsername ? ' @' + esc(s.telegramUsername) : '') +
             (s.name && s.displayName && s.name !== s.displayName
               ? ' · Telegram নাম: ' + esc(s.displayName) : '') +
             (s.mobile ? ' · ' + esc(bnNum(s.mobile)) : ' · mobile দেয়নি') +
-            (s.employeeCode ? ' · Employee (' + esc(s.employeeCode) + ')' : '') +
+            linkedText +
             (joined ? ' · যোগ দিয়েছেন ' + esc(joined) : '') +
             (s.status === 'blocked' ? ' · ⛔ bot block করেছেন' : '') +
-            '</span></span></label>';
+            '</span></span>' +
+            '<span class="recipient-actions">' +
+            '<button class="btn btn-small" type="button" data-sub-link="' +
+            esc(id) + '">' +
+            (s.employeeCode ? '🔗 Employee বদলান' : '🔗 Employee connect করুন') +
+            '</button>' +
+            (s.employeeCode
+              ? '<button class="btn btn-small btn-danger" type="button" ' +
+                'data-sub-unlink="' + esc(id) + '">Connect বাদ দিন</button>'
+              : '') +
+            '</span></div>';
         }).join('')
       : '<p class="hint">এখনো কোনো subscriber নেই। কেউ @aclelectrical_bot-এ Start দিলেই এখানে নাম আসবে।</p>');
   }
@@ -933,7 +950,146 @@ function renderRecipients() {
       else state.selectedEmps.delete(c.dataset.empCheck);
       renderRecipients();
     }));
+  document.querySelectorAll('[data-sub-link]').forEach((b) =>
+    b.addEventListener('click', () => openEmployeeLinkPicker(b.dataset.subLink)));
+  document.querySelectorAll('[data-sub-unlink]').forEach((b) =>
+    b.addEventListener('click', () => unlinkSubscriber(b.dataset.subUnlink)));
   updateNoticeCount();
+}
+/* Manual linking: admin connects a registered subscriber to an
+   employee ("this Telegram user is such-and-such employee"). */
+function subscriberById(id) {
+  return state.subscribers.find((s) => String(s.telegramChatId) === String(id));
+}
+function openEmployeeLinkPicker(subId) {
+  const sub = subscriberById(subId);
+  if (!sub) { toast('এই subscriber-কে পাওয়া যায়নি। Refresh করুন।', true); return; }
+  openModal('<h3>Employee connect করুন</h3>' +
+    '<p>Subscriber: <b>' + esc(L.subscriberDisplayName(sub)) + '</b>' +
+    (sub.telegramUsername ? ' (@' + esc(sub.telegramUsername) + ')' : '') +
+    (sub.mobile ? ' · ' + esc(bnNum(sub.mobile)) : ' · mobile দেয়নি') +
+    '<br>ইনি কোন employee, তালিকা থেকে বেছে নিন:</p>' +
+    '<input id="linkEmpSearch" type="search" class="link-emp-search" ' +
+    'placeholder="খুঁজুন: নাম, code, mobile, পদবী…">' +
+    '<div id="linkEmpList" class="link-emp-list"></div>' +
+    '<div class="modal-actions">' +
+    '<button class="btn" id="linkPickerClose" type="button">বন্ধ করুন</button></div>');
+  const renderList = () => {
+    const q = $('linkEmpSearch').value.trim().toLowerCase();
+    const list = state.employees.filter((e) => !q ||
+      [e.name, e.code, e.mobile, e.designation, e.telegramUsername]
+        .join(' ').toLowerCase().includes(q));
+    $('linkEmpList').innerHTML = list.length ? list.map((e) => {
+      const isThis = String(e.telegramChatId || '') === String(sub.telegramChatId);
+      const status = isThis
+        ? '✅ এই subscriber-এর সাথেই connect করা আছে'
+        : e.telegramChatId
+          ? '⚠️ অন্য Telegram connect করা আছে' +
+            (e.telegramUsername ? ' (@' + esc(e.telegramUsername) + ')' : '')
+          : 'Telegram connect করা হয়নি';
+      return '<button class="link-emp-row" type="button" data-link-emp="' +
+        esc(e.code) + '"' + (isThis ? ' disabled' : '') + '>' +
+        '<span class="title">' + esc(e.name) + '</span>' +
+        '<span class="sub"> (' + esc(e.code) + ')' +
+        (e.designation ? ' · ' + esc(e.designation) : '') +
+        (e.mobile ? ' · ' + esc(bnNum(e.mobile)) : ' · mobile নেই') +
+        '<br>' + status + '</span></button>';
+    }).join('')
+      : '<p class="hint">কোনো employee পাওয়া যায়নি।</p>';
+    document.querySelectorAll('[data-link-emp]').forEach((b) =>
+      b.addEventListener('click', () =>
+        confirmSubscriberLink(sub, b.dataset.linkEmp)));
+  };
+  $('linkEmpSearch').addEventListener('input', renderList);
+  $('linkPickerClose').addEventListener('click', closeModal);
+  renderList();
+  $('linkEmpSearch').focus();
+}
+async function confirmSubscriberLink(sub, employeeCode) {
+  const emp = state.employees.find((e) => e.code === employeeCode);
+  if (!emp) { toast('এই employee-কে পাওয়া যায়নি।', true); return; }
+  const warnings = L.subscriberLinkWarnings(sub, emp);
+  const prevEmp = sub.employeeCode
+    ? state.employees.find((e) => e.code === sub.employeeCode) : null;
+  let warnHtml = '';
+  if (warnings.includes('replace')) {
+    warnHtml += '<div class="warn">⚠️ <b>' + esc(emp.name) + '</b> আগেই অন্য একটা ' +
+      'Telegram-এর সাথে connect করা আছেন' +
+      (emp.telegramUsername ? ' (@' + esc(emp.telegramUsername) + ')' : '') +
+      '। Connect করলে আগেরটা বাদ হয়ে এখন থেকে এই subscriber-এর ' +
+      'Telegram-এই reminder যাবে।</div>';
+  }
+  if (warnings.includes('move')) {
+    warnHtml += '<div class="warn">⚠️ এই subscriber আগেই <b>' +
+      esc(prevEmp ? prevEmp.name : sub.employeeCode) + '</b> (' +
+      esc(sub.employeeCode) + ')-এর সাথে connect করা আছেন। ' +
+      'Connect করলে ওই employee-র connect বাদ হয়ে যাবে।</div>';
+  }
+  if (warnings.includes('mobile-mismatch')) {
+    warnHtml += '<div class="warn">⚠️ Mobile number মিলছে না: subscriber-এর ' +
+      esc(bnNum(sub.mobile)) + ', employee-র ' + esc(bnNum(emp.mobile)) +
+      '। ঠিক মানুষ হলে তবু connect করতে পারবেন।</div>';
+  }
+  openModal('<h3>Connect নিশ্চিত করুন</h3>' +
+    '<p>Subscriber <b>' + esc(L.subscriberDisplayName(sub)) + '</b>' +
+    (sub.telegramUsername ? ' (@' + esc(sub.telegramUsername) + ')' : '') +
+    (sub.mobile ? ' · ' + esc(bnNum(sub.mobile)) : '') +
+    '<br>Employee <b>' + esc(emp.name) + '</b> (' + esc(emp.code) + ')' +
+    (emp.designation ? ' · ' + esc(emp.designation) : '') +
+    (emp.mobile ? ' · ' + esc(bnNum(emp.mobile)) : '') + '</p>' +
+    warnHtml +
+    '<p class="hint">Connect হলে ' + esc(emp.name) +
+    ' Telegram-connected হিসেবে গণনা হবেন, পিকনিকের reminder এই ' +
+    'Telegram-এই যাবে।</p>' +
+    '<div class="modal-actions">' +
+    '<button class="btn" id="linkNo" type="button">না, থাক</button>' +
+    '<button class="btn btn-primary" id="linkYes" type="button">' +
+    (warnings.includes('replace') ? 'হ্যাঁ, বদলে connect করুন' : 'হ্যাঁ, connect করুন') +
+    '</button></div>');
+  $('linkNo').addEventListener('click', closeModal);
+  $('linkYes').addEventListener('click', async () => {
+    $('linkYes').disabled = true;
+    try {
+      await api('/api/subscribers/link', {
+        method: 'POST',
+        body: JSON.stringify({
+          telegramChatId: String(sub.telegramChatId),
+          employeeCode: emp.code,
+          replace: warnings.includes('replace'),
+          move: warnings.includes('move')
+        })
+      });
+      closeModal(); closeModal();
+      toast('✅ ' + emp.name + ' (' + emp.code + ') connect হয়েছেন।');
+      await loadData();
+      await loadSubscribers(true);
+    } catch (err) {
+      $('linkYes').disabled = false;
+      toast(err.message, true);
+    }
+  });
+}
+async function unlinkSubscriber(subId) {
+  const sub = subscriberById(subId);
+  if (!sub) { toast('এই subscriber-কে পাওয়া যায়নি। Refresh করুন।', true); return; }
+  const emp = sub.employeeCode
+    ? state.employees.find((e) => e.code === sub.employeeCode) : null;
+  const yes = await confirmModal(
+    (emp ? emp.name + ' (' + emp.code + ')' : sub.employeeCode) +
+    '-এর সাথে ' + L.subscriberDisplayName(sub) +
+    '-এর connect বাদ দেবেন? এরপর ওই employee আর এই Telegram-এ ' +
+    'পিকনিকের reminder পাবেন না। Subscriber হিসেবে notice পাওয়া চলবে।',
+    'হ্যাঁ, connect বাদ দিন');
+  if (!yes) return;
+  try {
+    await api('/api/subscribers/unlink', {
+      method: 'POST',
+      body: JSON.stringify({ telegramChatId: String(sub.telegramChatId) })
+    });
+    toast('✅ Connect বাদ দেওয়া হয়েছে।');
+    await loadData();
+    await loadSubscribers(true);
+  } catch (err) { toast(err.message, true); }
 }
 function updateNoticeCount() {
   const t = $('noticeText').value;

@@ -557,6 +557,29 @@
     return s.name || s.displayName ||
       (s.telegramUsername ? '@'+s.telegramUsername : '') || 'নাম নেই';
   }
+  /* Manual admin linking of a registered subscriber to an employee.
+     Warnings the admin must see/confirm before linking:
+     - replace: employee already connected to a different Telegram
+     - move: subscriber already linked to a different employee
+     - mobile-mismatch: both mobiles present but different numbers
+       (warning only; admin may still proceed) */
+  function subscriberLinkWarnings(sub, emp){
+    sub=sub||{}; emp=emp||{};
+    var warnings=[];
+    if(emp.telegramChatId &&
+        String(emp.telegramChatId)!==String(sub.telegramChatId||'')){
+      warnings.push('replace');
+    }
+    if(sub.employeeCode && String(sub.employeeCode)!==String(emp.code||'')){
+      warnings.push('move');
+    }
+    var subMobile=normalizeBdMobile(sub.mobile);
+    var empMobile=normalizeBdMobile(emp.mobile);
+    if(subMobile&&empMobile&&subMobile!==empMobile){
+      warnings.push('mobile-mismatch');
+    }
+    return warnings;
+  }
 
   return {
     PICNIC_FIELDS: PICNIC_FIELDS,
@@ -600,6 +623,7 @@
     formatNoticeMessage: formatNoticeMessage,
     dedupeRecipients: dedupeRecipients,
     subscriberDisplayName: subscriberDisplayName,
+    subscriberLinkWarnings: subscriberLinkWarnings,
     DASHBOARD_SECTIONS: DASHBOARD_SECTIONS,
     normalizePath: normalizePath,
     dashboardSectionFromPath: dashboardSectionFromPath,
