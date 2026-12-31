@@ -147,6 +147,8 @@
       <p class="hint">পিকনিকের reminder <b>@aclelectrical_bot</b> থেকে <b>শুধু যারা ওই পিকনিকে যাবে</b>
       তাদেরকে <b>private message</b>-এ যাবে, অন্য কেউ বিরক্ত হবে না:
       default দুই দিন আগে সকাল ৯টা আর পিকনিকের দিন সকাল ৭টা; পিকনিক অনুযায়ী custom reminder থাকলে সেটাই চলবে।
+      Reminder যাবে <b>poster ছবিসহ</b> — ছবির নিচে পিকনিকের তথ্য, <b>যারা যাবেন তাদের নাম + phone number-এর list</b>
+      (পদবী নয়) আর পিকনিক page-এর link। Poster না থাকলে বা ছবি পাঠানো না গেলে শুধু লেখা যাবে, reminder বাদ যাবে না।
       Reminder পেতে প্রত্যেক employee-কে একবার connect করতে হবে, দুইভাবে করা যাবে:
       (১) ওনার নিজের connect link (<a href="/dashboard/employees" data-dashboard-link>Employee List page</a>-এ আছে) click করে Start, অথবা
       (২) <b>@aclelectrical_bot</b>-এ Start চেপে "📱 Mobile Number Share করুন" button-এ
@@ -163,7 +165,7 @@
       Webhook চালু হলে নিচের "Group Chat ID খুঁজুন" আর কাজ করবে না, এটা স্বাভাবিক —
       private reminder-এর জন্য group ID লাগে না।</p>
       <div class="field">
-        <label for="telegramTestEmployee">Private test message পাঠান (connect করা employee)</label>
+        <label for="telegramTestEmployee">Private test message পাঠান (connect করা employee) — আসন্ন পিকনিকের poster ছবিসহ reminder-এর নমুনা যাবে</label>
         <select id="telegramTestEmployee"></select>
         <button id="btnTelegramTestDm" class="btn" type="button">✉️ Private Test পাঠান</button>
       </div>

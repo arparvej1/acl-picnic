@@ -114,7 +114,16 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
   reminder day),
   attendees who have not connected Telegram are skipped and reported,
   and a `reminderLog` collection guarantees each reminder is sent only
-  once per employee. Sending a copy to the employee group is available
+  once per employee. When the picnic has a poster, the reminder is a
+  single `sendPhoto` message: poster picture with a caption holding
+  the event details, the attendee list (name + phone number, no
+  designation), and the `/picnic/<slug>` URL, trimmed to Telegram's
+  1024-character caption limit ("+আরও X জন" when the list is long).
+  No poster, or a failed photo send, falls back to a plain text
+  message so the reminder is never lost; the cron result reports
+  `sentPhoto` / `sentText` / `photoFallbacks` counts. Dashboard test
+  messages demonstrate the poster reminder using the next upcoming
+  picnic that has a poster. Sending a copy to the employee group is available
   as a dashboard toggle, **off by default**. Dashboard → Telegram
   Reminder shows configuration status, activates the webhook, sends
   private/group test messages, lists upcoming attendees who are not

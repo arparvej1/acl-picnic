@@ -269,6 +269,48 @@ async function sendTelegram(cfg, text, chatId, extra) {
     chat_id: chatId || cfg.chatId, text, parse_mode: 'HTML'
   }, extra || {}));
 }
+/* Picnic reminder always carries the poster picture + detail URL
+   when the picnic has a poster (user decision 2026-12-31): one
+   sendPhoto message, caption = reminder text (association, event,
+   date, venue, attendee name+phone list, /picnic/<slug> link),
+   trimmed to Telegram's 1024-char caption limit. No poster, or
+   sendPhoto fails (bad/expired image URL), falls back to the plain
+   text message so a reminder is never lost. Returns how it went
+   so the cron result can report photo/text/fallback counts. */
+async function sendPicnicReminder(cfg, picnic, reminder, baseUrl, employee, chatId, prefix) {
+  const poster = logic.getPosterLinks(picnic)[0] || '';
+  const text = (prefix ? prefix + '\n\n' : '') +
+    logic.formatTelegramMessage(picnic, reminder, baseUrl, employee);
+  if (/^https?:\/\/[^\s]+$/i.test(poster)) {
+    try {
+      await telegramCall(cfg, 'sendPhoto', {
+        chat_id: chatId || cfg.chatId, photo: poster,
+        caption: logic.formatTelegramCaption(picnic, reminder, baseUrl, employee, prefix),
+        parse_mode: 'HTML'
+      });
+      return { via: 'photo', photoFallback: false };
+    } catch (e) {
+      await sendTelegram(cfg, text, chatId);
+      return { via: 'text', photoFallback: true, photoError: e.message };
+    }
+  }
+  await sendTelegram(cfg, text, chatId);
+  return { via: 'text', photoFallback: false };
+}
+/* Pick the picnic a dashboard test message should demonstrate:
+   next upcoming picnic with a poster (preferring one the tested
+   employee attends), else any picnic with a poster. */
+function testPicnicWithPoster(picnics, employeeCode) {
+  const today = logic.dhakaParts(new Date()).date;
+  const withPoster = (picnics || []).filter((p) => logic.getPosterLinks(p).length);
+  const upcoming = withPoster.filter((p) => p.date && p.date >= today)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (employeeCode) {
+    const mine = upcoming.find((p) => (p.attendeeCodes || []).includes(employeeCode));
+    if (mine) return mine;
+  }
+  return upcoming[0] || withPoster[0] || null;
+}
 /* Reply keyboard asking the employee to share their own mobile number;
    Telegram only sends the number when they tap it. */
 const CONTACT_KEYBOARD = {
@@ -383,6 +425,9 @@ async function runTelegramReminders(database, req) {
   const data = await listData(database, true);
   const now = new Date();
   let sentPrivate = 0, sentGroup = 0, skipped = 0;
+  let sentPhoto = 0, sentText = 0, photoFallbacks = 0;
+  const tally = (r) => { if (r.via === 'photo') sentPhoto++; else sentText++;
+    if (r.photoFallback) photoFallbacks++; };
   const notConnected = [];
   const errors = [];
   for (const picnic of data.picnics) {
@@ -397,9 +442,8 @@ async function runTelegramReminders(database, req) {
           skipped++; continue;
         }
         try {
-          await sendTelegram(cfg,
-            logic.formatTelegramMessage(picnic, reminder, siteUrl(req), attendee),
-            attendee.telegramChatId);
+          tally(await sendPicnicReminder(cfg, picnic, reminder,
+            siteUrl(req), attendee, attendee.telegramChatId));
           sentPrivate++;
         } catch (e) {
           await database.collection('reminderLog').deleteOne({ _id: key }).catch(() => {});
@@ -412,7 +456,7 @@ async function runTelegramReminders(database, req) {
           skipped++;
         } else {
           try {
-            await sendTelegram(cfg, logic.formatTelegramMessage(picnic, reminder, siteUrl(req)));
+            tally(await sendPicnicReminder(cfg, picnic, reminder, siteUrl(req), null, cfg.chatId));
             sentGroup++;
           } catch (e) {
             await database.collection('reminderLog').deleteOne({ _id: key }).catch(() => {});
@@ -423,7 +467,8 @@ async function runTelegramReminders(database, req) {
     }
   }
   return { checked: data.picnics.length, sentPrivate, sentGroup,
-    sent: sentPrivate + sentGroup, skipped, notConnected, errors };
+    sent: sentPrivate + sentGroup, sentPhoto, sentText, photoFallbacks,
+    skipped, notConnected, errors };
 }
 
 module.exports = async (req, res) => {
@@ -813,18 +858,36 @@ module.exports = async (req, res) => {
           return fail(res, 400, employee.name + ' এখনো Telegram connect করেননি। ' +
             'ওনাকে ওনার নিজের connect link পাঠান।');
         }
+        const data = await listData(database, true);
+        const demo = testPicnicWithPoster(data.picnics, employee.code);
+        if (demo) {
+          const r = await sendPicnicReminder(cfg, demo, { daysBefore: 2 },
+            siteUrl(req), employee, employee.telegramChatId,
+            '🧪 <b>Test message</b> — পিকনিকের reminder poster ছবিসহ এমন দেখাবে:');
+          return send(res, 200, { ok: true, target: 'employee', code: employee.code,
+            photo: r.via === 'photo', photoFallback: r.photoFallback, picnic: demo.code });
+        }
         await sendTelegram(cfg, '✅ প্রিয় <b>' + logic.escapeTelegramHtml(employee.name) +
           '</b>, ACL Electrical bot থেকে test message। পিকনিকের reminder এখানেই ' +
-          'private message-এ আসবে।', employee.telegramChatId);
-        return send(res, 200, { ok: true, target: 'employee', code: employee.code });
+          'private message-এ আসবে, poster ছবি থাকলে ছবিসহ।', employee.telegramChatId);
+        return send(res, 200, { ok: true, target: 'employee', code: employee.code, photo: false });
       }
       if (!cfg.chatId) {
         return fail(res, 400, 'Group test-এর জন্য TELEGRAM_CHAT_ID সেট করা হয়নি। ' +
           'Private test পাঠাতে উপরে employee select করুন।');
       }
+      const data = await listData(database, true);
+      const demo = testPicnicWithPoster(data.picnics, null);
+      if (demo) {
+        const r = await sendPicnicReminder(cfg, demo, { daysBefore: 2 },
+          siteUrl(req), null, cfg.chatId,
+          '🧪 <b>Test message</b> — group reminder চালু থাকলে পিকনিকের reminder poster ছবিসহ এমন দেখাবে:');
+        return send(res, 200, { ok: true, target: 'group',
+          photo: r.via === 'photo', photoFallback: r.photoFallback, picnic: demo.code });
+      }
       await sendTelegram(cfg, '✅ <b>ACL Electrical</b> bot থেকে test message। ' +
-        'Group reminder চালু থাকলে পিকনিকের reminder এখানেও আসবে।');
-      return send(res, 200, { ok: true, target: 'group' });
+        'Group reminder চালু থাকলে পিকনিকের reminder এখানেও আসবে, poster ছবি থাকলে ছবিসহ।');
+      return send(res, 200, { ok: true, target: 'group', photo: false });
     }
     if (parts[0] === 'telegram' && parts[1] === 'chats' && method === 'GET') {
       const cfg = telegramConfig();

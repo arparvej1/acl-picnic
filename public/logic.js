@@ -439,31 +439,97 @@
     var dt=new Date(Date.UTC(a[0],a[1]-1,a[2]));
     return bnNumTg(a[2])+' '+BN_MONTHS_TG[a[1]-1]+' '+bnNumTg(a[0])+', '+BN_DAYS_TG[dt.getUTCDay()];
   }
-  function formatTelegramMessage(picnic, reminder, siteUrl, employee){
+  /* Reminder text. Attendee list is name + phone number, NO
+     designation (user: "podobi list e dorkar nai", "phone number
+     thakok"). opts lets the
+     caption builder shorten fields / cap the attendee list. */
+  function buildTelegramMessage(picnic, reminder, siteUrl, employee, opts){
+    opts=opts||{};
     var d=Number(reminder.daysBefore);
     var heading=d===0?'আজ পিকনিক':d===1?'আগামীকাল পিকনিক':bnNumTg(d)+' দিন পর পিকনিক';
     var lines=['🔔 <b>'+heading+'</b>',''];
-    if(employee&&employee.name){
-      lines.push('প্রিয় '+escapeTelegramHtml(employee.name)+',','');
+    var greetName=opts.greetingName!==undefined?opts.greetingName:(employee&&employee.name);
+    if(greetName){
+      lines.push('প্রিয় '+escapeTelegramHtml(greetName)+',','');
     }
-    if(picnic.association) lines.push('<b>'+escapeTelegramHtml(picnic.association)+'</b>');
-    if(picnic.event) lines.push(escapeTelegramHtml(picnic.event));
+    var association=opts.association!==undefined?opts.association:picnic.association;
+    var event=opts.event!==undefined?opts.event:picnic.event;
+    if(association) lines.push('<b>'+escapeTelegramHtml(association)+'</b>');
+    if(event) lines.push(escapeTelegramHtml(event));
     if(picnic.date) lines.push('📅 '+formatDateBnTg(picnic.date)+
       (picnic.time?' · 🕗 '+bnNumTg(picnic.time):''));
-    var venue=[picnic.venue,picnic.address].filter(Boolean).join(', ');
+    var venue=opts.venue!==undefined?opts.venue:
+      [picnic.venue,picnic.address].filter(Boolean).join(', ');
     if(venue) lines.push('📍 '+escapeTelegramHtml(venue));
     var attendees=Array.isArray(picnic.attendees)?picnic.attendees:[];
     if(attendees.length){
-      lines.push('','👥 <b>কে কে যাবে:</b>');
-      attendees.forEach(function(a){
-        lines.push('• '+escapeTelegramHtml(a.name)+
-          (a.designation?' — '+escapeTelegramHtml(a.designation):''));
+      var limit=opts.attendeeLimit===undefined?attendees.length:
+        Math.max(0,Math.min(attendees.length,opts.attendeeLimit));
+      lines.push('','👥 <b>যারা যাবেন:</b>');
+      attendees.slice(0,limit).forEach(function(a, i){
+        lines.push(bnNumTg(i+1)+'. '+escapeTelegramHtml(a.name)+
+          (a.mobile?' — '+escapeTelegramHtml(a.mobile):''));
       });
+      if(limit<attendees.length){
+        lines.push('+আরও '+bnNumTg(attendees.length-limit)+' জন');
+      }
     }
     if(siteUrl&&picnic.slug){
       lines.push('','🔗 '+escapeTelegramHtml(String(siteUrl).replace(/\/+$/,'')+'/picnic/'+picnic.slug));
     }
     return lines.join('\n');
+  }
+  function formatTelegramMessage(picnic, reminder, siteUrl, employee){
+    return buildTelegramMessage(picnic, reminder, siteUrl, employee, null);
+  }
+  /* Photo caption version: Telegram caps captions at 1024 chars.
+     Keep heading/date/link always; shorten long venue/event/
+     association first, then cap the attendee name list with
+     "+আরও X জন", then shorten further if still over. The picnic
+     URL is never dropped. prefix (e.g. test label) counts too. */
+  var TELEGRAM_CAPTION_LIMIT=1024;
+  function shortenText(v, max){
+    var chars=Array.from(String(v||''));
+    if(chars.length<=max) return String(v||'');
+    return chars.slice(0,Math.max(0,max-1)).join('').trim()+'…';
+  }
+  function formatTelegramCaption(picnic, reminder, siteUrl, employee, prefix){
+    var head=prefix?String(prefix)+'\n\n':'';
+    var full=head+formatTelegramMessage(picnic, reminder, siteUrl, employee);
+    if(full.length<=TELEGRAM_CAPTION_LIMIT) return full;
+    var attendees=Array.isArray(picnic.attendees)?picnic.attendees:[];
+    var opts={
+      association:String(picnic.association||''),
+      event:String(picnic.event||''),
+      venue:[picnic.venue,picnic.address].filter(Boolean).join(', '),
+      greetingName:employee&&employee.name?String(employee.name):'',
+      attendeeLimit:attendees.length
+    };
+    function build(){ return head+buildTelegramMessage(picnic, reminder, siteUrl, employee, opts); }
+    var text=build();
+    /* 1) Cap very long descriptive fields, names stay. */
+    ['venue','event','association'].forEach(function(k){
+      if(text.length>TELEGRAM_CAPTION_LIMIT && opts[k].length>140){
+        opts[k]=shortenText(opts[k],140); text=build();
+      }
+    });
+    /* 2) Drop attendee names from the end, "+আরও X জন" remains. */
+    while(text.length>TELEGRAM_CAPTION_LIMIT && opts.attendeeLimit>0){
+      opts.attendeeLimit--; text=build();
+    }
+    /* 3) Still over: shorten the longest remaining field. */
+    var guard=0;
+    while(text.length>TELEGRAM_CAPTION_LIMIT && guard++<60){
+      var keys=['venue','event','association','greetingName']
+        .filter(function(k){ return opts[k].length>10; })
+        .sort(function(a,b){ return opts[b].length-opts[a].length; });
+      if(!keys.length) break;
+      var key=keys[0];
+      var over=text.length-TELEGRAM_CAPTION_LIMIT;
+      opts[key]=shortenText(opts[key], Math.max(10, Array.from(opts[key]).length-over-1));
+      text=build();
+    }
+    return text;
   }
   function isCronAuthorized(authHeader, secret){
     if(!secret) return false;
@@ -617,6 +683,8 @@
     normalizeBdMobile: normalizeBdMobile,
     escapeTelegramHtml: escapeTelegramHtml,
     formatTelegramMessage: formatTelegramMessage,
+    formatTelegramCaption: formatTelegramCaption,
+    TELEGRAM_CAPTION_LIMIT: TELEGRAM_CAPTION_LIMIT,
     isCronAuthorized: isCronAuthorized,
     isValidSecretToken: isValidSecretToken,
     webhookStatusFromInfo: webhookStatusFromInfo,

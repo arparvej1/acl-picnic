@@ -1240,7 +1240,7 @@ async function loadTelegramStatus() {
       '<div>👥 Employee Telegram connected: ' + bnNum(connected) + ' / ' +
       bnNum(state.employees.length) + ' জন</div>' +
       (d.configured
-        ? '<div>✅ Private Telegram reminder চালু আছে।</div>'
+        ? '<div>✅ Private Telegram reminder চালু আছে — poster ছবি, যারা যাবেন তাদের নাম + phone number আর link-সহ যাবে।</div>'
         : '<div>⚠️ এখনো চালু হয়নি: ' + esc(d.missing.join(', ')) + ' বসাতে হবে।</div>');
     $('btnTelegramWebhook').textContent = d.webhookActive
       ? '🔌 Webhook আবার চালু করুন' : '🔌 Webhook চালু করুন';
@@ -1290,16 +1290,20 @@ async function telegramTestDm() {
   const code = $('telegramTestEmployee').value;
   if (!code) { toast('আগে একজন employee-কে Telegram connect করতে হবে।', true); return; }
   try {
-    await api('/api/telegram/test', {
+    const d = await api('/api/telegram/test', {
       method: 'POST', body: JSON.stringify({ employeeCode: code })
     });
-    toast('✅ Private test message গেছে।');
+    toast(d.photo ? '✅ Private test message গেছে — poster ছবিসহ।'
+      : d.photoFallback ? '⚠️ Test message গেছে, কিন্তু poster ছবি যায়নি বলে শুধু লেখা গেছে। Poster link ঠিক আছে কিনা দেখুন।'
+      : '✅ Private test message গেছে (poster-সহ পিকনিক নেই বলে শুধু লেখা)।');
   } catch (err) { toast(err.message, true); }
 }
 async function telegramTest() {
   try {
-    await api('/api/telegram/test', { method: 'POST', body: '{}' });
-    toast('✅ Telegram group-এ test message গেছে।');
+    const d = await api('/api/telegram/test', { method: 'POST', body: '{}' });
+    toast(d.photo ? '✅ Telegram group-এ test message গেছে — poster ছবিসহ।'
+      : d.photoFallback ? '⚠️ Group test message গেছে, কিন্তু poster ছবি যায়নি বলে শুধু লেখা গেছে।'
+      : '✅ Telegram group-এ test message গেছে (poster-সহ পিকনিক নেই বলে শুধু লেখা)।');
   } catch (err) { toast(err.message, true); }
 }
 async function telegramFindChats() {
