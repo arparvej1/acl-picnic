@@ -462,7 +462,8 @@ function openPicnicForm(p) {
     '<div class="field"><label>কে কে যাবে (Employee List থেকে select করুন)</label>' + picker + '</div>' +
     '<div class="field"><label>Reminder (কত দিন আগে, কয়টায়)</label><div id="remRows">' +
     (p.reminders || []).map(reminderRowHtml).join('') + '</div>' +
-    '<button class="btn btn-small" id="btnAddReminder" type="button">+ Reminder যোগ করুন</button></div>' +
+    '<button class="btn btn-small" id="btnAddReminder" type="button">+ Reminder যোগ করুন</button>' +
+    '<div class="hint">যেকোনো সময় দেওয়া যাবে (যেমন বিকেল ৫টা)। System প্রতি ঘণ্টায় check করে, তাই free plan-এ message set করা সময়ের প্রায় এক ঘণ্টার মধ্যে পৌঁছাবে।</div></div>' +
     '<div class="field"><label>Note</label><textarea id="fNote" rows="2">' + esc(p.note) + '</textarea></div>' +
     '<div class="modal-actions"><button class="btn" id="fCancel" type="button">বাতিল</button>' +
     '<button class="btn btn-primary" id="fSave" type="button">Save করুন</button></div>');

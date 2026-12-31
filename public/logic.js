@@ -294,9 +294,12 @@
     return Math.round((ms(toDate)-ms(fromDate))/86400000);
   }
   /* Reminders due at `now`: picnic date minus today (Dhaka) equals
-     daysBefore, and Dhaka time is within 30 minutes after the reminder
-     time (cron may start a little late). Dateless picnics never remind.
-     Empty reminder list means the defaults (2d 09:00, 0d 07:00). */
+     daysBefore, and the current Dhaka time is at or after the reminder
+     time on that same calendar day. Cron checks every hour and the
+     reminderLog dedupe sends each reminder only once, so a custom time
+     (e.g. 17:00) fires at the first hourly check at/after it, while a
+     missed reminder is not sent the next day. Dateless picnics never
+     remind. Empty reminder list means defaults (2d 09:00, 0d 07:00). */
   function dueReminders(picnic, now){
     if(!picnic || !picnic.date) return [];
     var list=(Array.isArray(picnic.reminders)&&picnic.reminders.length)
@@ -308,7 +311,7 @@
       var t=String(r.time||'').split(':').map(Number);
       if(t.length!==2||isNaN(t[0])||isNaN(t[1])) return false;
       var rem=t[0]*60+t[1];
-      return parts.minutes>=rem && parts.minutes<rem+30;
+      return parts.minutes>=rem;
     }).map(function(r){return {daysBefore:Number(r.daysBefore),time:String(r.time)};});
   }
   /* Dedupe key. Group reminders keep the original key shape; private

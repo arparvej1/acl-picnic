@@ -106,10 +106,12 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
   `/api/telegram-webhook` (protected by `TELEGRAM_WEBHOOK_SECRET`), which
   stores that employee's chat ID. The dashboard can copy a ready-to-forward
   Bengali instruction message for the mobile-share method. Vercel Cron calls
-  `/api/telegram-reminders` (protected by `CRON_SECRET`) daily at 01:00
-  and 03:00 UTC (= 07:00 and 09:00 Asia/Dhaka), due reminders are
+  `/api/telegram-reminders` (protected by `CRON_SECRET`) every hour
+  (24 daily cron jobs, one per UTC hour), due reminders are
   selected from each picnic's reminder settings (default 2 days before
-  09:00 and picnic day 07:00; custom per-picnic reminders are honored),
+  09:00 and picnic day 07:00; any custom per-picnic reminder time, e.g.
+  17:00, is honored at the first hourly check at/after that time on the
+  reminder day),
   attendees who have not connected Telegram are skipped and reported,
   and a `reminderLog` collection guarantees each reminder is sent only
   once per employee. Sending a copy to the employee group is available
@@ -117,9 +119,10 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
   Reminder shows configuration status, activates the webhook, sends
   private/group test messages, lists upcoming attendees who are not
   connected, and finds the group Chat ID (the finder stops working once
-  the webhook is set — that is expected). Note: Vercel Hobby cron runs at most daily per
-  job and timing can drift a few minutes; custom reminder times other
-  than 07:00/09:00 need extra cron entries in `vercel.json`.
+  the webhook is set — that is expected). Note: each Vercel Hobby cron job
+  runs at most once daily and fires within its scheduled hour, so with one
+  job per hour a reminder message can arrive up to about an hour after the
+  set time; the `reminderLog` dedupe prevents repeats at later checks.
 
 ## Screenshots
 
