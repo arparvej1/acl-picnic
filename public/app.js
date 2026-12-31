@@ -9,7 +9,7 @@ const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
 const ROUTE = window.location.pathname.replace(/\/+$/, '') || '/';
 const FIELD_LABELS = {
   slug: 'SEO URL (Slug)', association: 'সমিতি', event: 'অনুষ্ঠান', date: 'তারিখ', time: 'সময়', venue: 'স্থান',
-  address: 'ঠিকানা', chiefGuest: 'প্রধান অতিথি', posterLink: 'পোস্টার Link',
+  address: 'ঠিকানা', chiefGuest: 'প্রধান অতিথি', posterLink: 'ছবি (Poster Link)', posterLinks: 'ছবি (Poster Link)',
   attendeeCodes: 'কে কে যাবে', reminders: 'Reminder', note: 'Note',
   name: 'নাম', mobile: 'মোবাইল', designation: 'পদবী'
 };
@@ -68,6 +68,7 @@ async function sharePicnicLink(p) {
     document.body.removeChild(t);
   }
 }
+function imagesOf(p) { return L.getPosterLinks(p); }
 function employeeByCode(code) { return state.employees.find((e) => e.code === code); }
 function sortDated(list) {
   return list.slice().sort((a, b) => {
@@ -80,7 +81,7 @@ function sortDated(list) {
 function matchesSearch(p) {
   if (!state.search) return true;
   const hay = [p.code, p.slug, p.association, p.event, p.venue, p.address, p.chiefGuest, p.note,
-    (p.attendees || []).map((a) => a.name + ' ' + a.mobile + ' ' + a.designation).join(' ')
+    (p.attendees || []).map((a) => a.name + ' ' + a.mobile + ' ' + a.designation).join(' '), imagesOf(p).join(' ')
   ].join(' ').toLowerCase();
   return hay.includes(state.search.toLowerCase());
 }
@@ -100,11 +101,15 @@ function renderCards() {
           '</li>').join('') + '</ul></div>'
       : '';
     const url = picnicUrl(p);
+    const images = imagesOf(p);
     return '<article class="card">' +
-      (p.posterLink
-        ? (url ? '<a class="poster-link" href="' + esc(url) + '">' : '') +
-          '<img class="poster" src="' + esc(p.posterLink) + '" alt="পোস্টার" loading="lazy">' +
-          (url ? '</a>' : '')
+      (images.length
+        ? '<div class="poster-wrap">' +
+          (url ? '<a class="poster-link" href="' + esc(url) + '">' : '') +
+          '<img class="poster" src="' + esc(images[0]) + '" alt="পোস্টার" loading="lazy">' +
+          (url ? '</a>' : '') +
+          (images.length > 1 ? '<span class="image-count-badge">🖼️ ' + bnNum(images.length) + 'টি ছবি</span>' : '') +
+          '</div>'
         : '') +
       '<div class="card-body">' +
       '<div class="assoc">' + esc(p.association) + '</div>' +
@@ -135,6 +140,7 @@ function renderAdminPicnics() {
     (p.date ? esc(formatDateBn(p.date)) : '<span class="badge badge-need">তারিখ দিতে হবে</span>') +
     (p.venue ? ' · ' + esc(p.venue) : '') +
     ' · যাবে: ' + bnNum((p.attendeeCodes || []).length) + ' জন' +
+    ' · ছবি: ' + bnNum(imagesOf(p).length) + 'টি' +
     (p.slug ? '</div><div class="sub slug-url">🔗 <a href="/picnic/' + esc(p.slug) +
       '" target="_blank" rel="noopener">/picnic/' + esc(p.slug) + '</a>' : '') +
     ((p.reminders || []).length ? ' · Reminder: ' + esc(L.formatReminders(p.reminders)) : '') +
@@ -191,7 +197,7 @@ function renderAll() {
 async function loadData() {
   try {
     const data = await api('/api/picnics');
-    state.picnics = data.picnics || [];
+    state.picnics = (data.picnics || []).map((p) => L.withPosterLinks(p));
     state.employees = data.employees || [];
     state.admin = !!data.admin;
     if (ROUTE === '/dashboard' && !state.admin) {
@@ -261,10 +267,51 @@ function reminderRowHtml(r) {
     '<input type="time" class="rem-time" value="' + esc(r.time) + '">' +
     '<button class="btn btn-small btn-danger rem-del" type="button">বাদ</button></div>';
 }
+function posterRowHtml(url) {
+  return '<div class="poster-row">' +
+    '<img class="poster-thumb" src="' + esc(url) + '" alt="">' +
+    '<div class="poster-row-main"><input type="text" class="f-poster-link" value="' + esc(url) + '" placeholder="https://…">' +
+    '<span class="main-image-badge hidden">প্রধান ছবি</span></div>' +
+    '<div class="poster-row-actions">' +
+    '<button class="btn btn-small poster-up" type="button" title="উপরে নিন">↑</button>' +
+    '<button class="btn btn-small poster-down" type="button" title="নিচে নিন">↓</button>' +
+    '<button class="btn btn-small btn-danger poster-del" type="button">বাদ</button>' +
+    '</div></div>';
+}
+function refreshPosterRows() {
+  document.querySelectorAll('#posterRows .poster-row').forEach((row, i) => {
+    row.querySelector('.main-image-badge').classList.toggle('hidden', i !== 0);
+    row.querySelector('.poster-up').disabled = i === 0;
+    const rows = document.querySelectorAll('#posterRows .poster-row');
+    row.querySelector('.poster-down').disabled = i === rows.length - 1;
+  });
+}
+function bindPosterRows() {
+  document.querySelectorAll('#posterRows .poster-row').forEach((row) => {
+    const input = row.querySelector('.f-poster-link');
+    input.oninput = () => { row.querySelector('.poster-thumb').src = input.value.trim(); };
+    row.querySelector('.poster-del').onclick = () => { row.remove(); refreshPosterRows(); };
+    row.querySelector('.poster-up').onclick = () => {
+      const prev = row.previousElementSibling;
+      if (prev) row.parentNode.insertBefore(row, prev);
+      refreshPosterRows();
+    };
+    row.querySelector('.poster-down').onclick = () => {
+      const next = row.nextElementSibling;
+      if (next) row.parentNode.insertBefore(next, row);
+      refreshPosterRows();
+    };
+  });
+  refreshPosterRows();
+}
+function addPosterRow(url) {
+  $('posterRows').insertAdjacentHTML('beforeend', posterRowHtml(url || ''));
+  bindPosterRows();
+}
 function openPicnicForm(p) {
   const isNew = !p;
   p = p || { code: '', slug: '', association: '', event: '', date: '', time: '', venue: '', address: '',
-    chiefGuest: '', posterLink: '', attendeeCodes: [],
+    chiefGuest: '', posterLink: '', posterLinks: [], attendeeCodes: [],
     reminders: [{ daysBefore: 2, time: '09:00' }, { daysBefore: 0, time: '07:00' }], note: '' };
   const selected = new Set(p.attendeeCodes || []);
   const picker = state.employees.length
@@ -293,9 +340,12 @@ function openPicnicForm(p) {
     '<div class="field"><label>স্থান</label><input type="text" id="fVenue" value="' + esc(p.venue) + '"></div>' +
     '<div class="field"><label>ঠিকানা</label><input type="text" id="fAddress" value="' + esc(p.address) + '"></div></div>' +
     '<div class="field"><label>প্রধান অতিথি</label><input type="text" id="fChief" value="' + esc(p.chiefGuest) + '"></div>' +
-    '<div class="field"><label>পোস্টারের Link</label><input type="text" id="fPoster" value="' + esc(p.posterLink) + '" placeholder="https://…"></div>' +
-    '<div class="field"><label>অথবা পোস্টারের ছবি Upload করুন</label>' +
-    '<input type="file" id="fPosterFile" accept="image/*"> <span class="hint" id="posterStatus"></span></div>' +
+    '<div class="field"><label>ছবি (একাধিক দেওয়া যাবে, প্রথমটা প্রধান ছবি)</label>' +
+    '<div id="posterRows">' + imagesOf(p).map(posterRowHtml).join('') + '</div>' +
+    '<button class="btn btn-small" id="btnAddPoster" type="button">+ ছবির Link যোগ করুন</button>' +
+    '<div class="hint">↑ ↓ দিয়ে ছবির order বদলান, সবার উপরেরটা প্রধান ছবি হিসেবে card আর share-এ দেখাবে।</div></div>' +
+    '<div class="field"><label>অথবা ছবি Upload করুন (একসাথে একাধিক select করা যাবে)</label>' +
+    '<input type="file" id="fPosterFile" accept="image/*" multiple> <span class="hint" id="posterStatus"></span></div>' +
     '<div class="field"><label>কে কে যাবে (Employee List থেকে select করুন)</label>' + picker + '</div>' +
     '<div class="field"><label>Reminder (কত দিন আগে, কয়টায়)</label><div id="remRows">' +
     (p.reminders || []).map(reminderRowHtml).join('') + '</div>' +
@@ -318,6 +368,8 @@ function openPicnicForm(p) {
     bindReminderDeletes();
   });
   bindReminderDeletes();
+  bindPosterRows();
+  $('btnAddPoster').addEventListener('click', () => addPosterRow(''));
   const attSearch = $('attSearch');
   if (attSearch) attSearch.addEventListener('input', () => {
     const q = attSearch.value.toLowerCase();
@@ -326,26 +378,33 @@ function openPicnicForm(p) {
     });
   });
   $('fPosterFile').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    $('posterStatus').textContent = 'Upload হচ্ছে…';
-    try {
-      const base64 = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-      const data = await api('/api/upload-poster', {
-        method: 'POST',
-        body: JSON.stringify({ imageBase64: base64, name: file.name.replace(/\.[^.]+$/, '') })
-      });
-      $('fPoster').value = data.url;
-      $('posterStatus').textContent = '✅ Upload হয়েছে, link বসে গেছে।';
-    } catch (err) {
-      $('posterStatus').textContent = '';
-      toast(err.message, true);
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    let done = 0;
+    const failed = [];
+    for (const file of files) {
+      $('posterStatus').textContent = 'Upload হচ্ছে… (' + bnNum(done + 1) + '/' + bnNum(files.length) + ') ' + file.name;
+      try {
+        const base64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        const data = await api('/api/upload-poster', {
+          method: 'POST',
+          body: JSON.stringify({ imageBase64: base64, name: file.name.replace(/\.[^.]+$/, '') })
+        });
+        addPosterRow(data.url);
+        done++;
+      } catch (err) {
+        failed.push(file.name + ': ' + err.message);
+      }
     }
+    $('posterStatus').textContent = done
+      ? '✅ ' + bnNum(done) + 'টি ছবি upload হয়েছে, link বসে গেছে।' : '';
+    if (failed.length) toast('কিছু ছবি upload হয়নি: ' + failed.join(' | '), true);
+    e.target.value = '';
   });
 
   $('fSave').addEventListener('click', async () => {
@@ -353,12 +412,16 @@ function openPicnicForm(p) {
       daysBefore: Number(row.querySelector('.rem-days').value),
       time: row.querySelector('.rem-time').value
     }));
+    let posterLinks;
+    try {
+      posterLinks = L.parsePosterLinks(Array.from(document.querySelectorAll('.f-poster-link')).map((i) => i.value));
+    } catch (err) { toast(err.message, true); return; }
     const body = {
       slug: $('fSlug').value.trim(),
       association: $('fAssociation').value, event: $('fEvent').value,
       date: $('fDate').value, time: $('fTime').value,
       venue: $('fVenue').value, address: $('fAddress').value,
-      chiefGuest: $('fChief').value, posterLink: $('fPoster').value,
+      chiefGuest: $('fChief').value, posterLinks, posterLink: posterLinks[0] || '',
       attendeeCodes: Array.from(document.querySelectorAll('.att-check:checked')).map((c) => c.value),
       reminders, note: $('fNote').value
     };
@@ -446,7 +509,7 @@ function exportExcel() {
     'Code': p.code, 'Slug': p.slug || '', 'Association': p.association || '', 'Event': p.event || '',
     'Date': p.date || '', 'Time': p.time || '', 'Venue': p.venue || '',
     'Address': p.address || '', 'Chief Guest': p.chiefGuest || '',
-    'Poster Link': p.posterLink || '',
+    'Poster Link': L.formatPosterLinks(imagesOf(p)),
     'Attendee Codes': (p.attendeeCodes || []).join(', '),
     'Reminders': L.formatReminders(p.reminders || []),
     'Note': p.note || ''
@@ -469,6 +532,13 @@ function cellText(v) { return v === undefined || v === null ? '' : String(v).tri
 function picnicRowFromExcel(r) {
   const rawDate = r['Date'];
   const rawTime = r['Time'];
+  const rawPoster = r['Poster Link'];
+  let posterLinks;
+  if (cellText(rawPoster).toUpperCase() === 'CLEAR') posterLinks = 'CLEAR';
+  else {
+    try { posterLinks = L.parsePosterLinks(rawPoster); }
+    catch (e) { throw new Error(cellText(r['Code']) + ' row-এর ' + e.message); }
+  }
   return {
     code: cellText(r['Code']),
     slug: cellText(r['Slug']).toUpperCase() === 'CLEAR' ? 'CLEAR' : L.normalizeSlug(r['Slug']),
@@ -479,7 +549,7 @@ function picnicRowFromExcel(r) {
     venue: cellText(r['Venue']),
     address: cellText(r['Address']),
     chiefGuest: cellText(r['Chief Guest']),
-    posterLink: cellText(r['Poster Link']),
+    posterLinks,
     attendeeCodes: cellText(r['Attendee Codes']).toUpperCase() === 'CLEAR'
       ? 'CLEAR' : L.parseAttendeeCodes(r['Attendee Codes']),
     reminders: cellText(r['Reminders']).toUpperCase() === 'CLEAR'
@@ -496,6 +566,7 @@ function employeeRowFromExcel(r) {
 function displayValue(field, v) {
   if (field === 'reminders') return L.formatReminders(v || []) || '(খালি)';
   if (field === 'attendeeCodes') return (v || []).join(', ') || '(খালি)';
+  if (field === 'posterLinks') return (v || []).length ? bnNum(v.length) + 'টি ছবি: ' + v.join(' | ') : '(খালি)';
   return v === '' || v === undefined || v === null ? '(খালি)' : String(v);
 }
 
@@ -610,6 +681,7 @@ function printPdf() {
   const list = sortDated(state.picnics);
   $('printArea').innerHTML = '<h1>🌳 ACL Picnic — বনভোজন তালিকা</h1>' +
     list.map((p) => '<div class="print-item">' +
+      (imagesOf(p).length ? '<img class="print-poster" src="' + esc(imagesOf(p)[0]) + '" alt="">' : '') +
       '<h3>' + esc(p.event || 'বনভোজন') + '</h3>' +
       '<div>' + esc(p.association) + '</div>' +
       '<div><b>তারিখ:</b> ' + (p.date ? esc(formatDateBn(p.date)) : 'তারিখ দেওয়া হয়নি') +

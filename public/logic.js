@@ -6,9 +6,9 @@
   'use strict';
 
   var PICNIC_FIELDS = ['slug', 'association', 'event', 'date', 'time', 'venue', 'address',
-    'chiefGuest', 'posterLink', 'attendeeCodes', 'reminders', 'note'];
+    'chiefGuest', 'posterLinks', 'attendeeCodes', 'reminders', 'note'];
   var EMPLOYEE_FIELDS = ['name', 'mobile', 'designation'];
-  var ARRAY_FIELDS = { attendeeCodes: true, reminders: true };
+  var ARRAY_FIELDS = { attendeeCodes: true, reminders: true, posterLinks: true };
 
   function isBlank(v) {
     return v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
@@ -90,6 +90,60 @@
     return String(input).split(',').map(function (c) { return c.trim(); }).filter(Boolean);
   }
 
+  /* Multiple poster/image links. First link is the main poster.
+     Accepts an array, or a string with links separated by newline or
+     comma (Excel Poster Link cell). Duplicates are removed, order kept.
+     Invalid (non http/https) entries throw a Bengali error naming the
+     Poster Link field; callers add the row code when importing. */
+  function parsePosterLinks(input) {
+    var raw;
+    if (Array.isArray(input)) raw = input;
+    else if (isBlank(input)) raw = [];
+    else raw = String(input).split(/[\n,]+/);
+    var out = [];
+    var seen = {};
+    raw.forEach(function (item) {
+      var link = String(item === undefined || item === null ? '' : item).trim();
+      if (!link) return;
+      if (!/^https?:\/\/[^\s]+$/i.test(link)) {
+        throw new Error('Poster Link ঠিক নেই: "' + link + '"। প্রতিটা ছবির link https:// দিয়ে শুরু হতে হবে।');
+      }
+      if (!seen[link]) { seen[link] = true; out.push(link); }
+    });
+    return out;
+  }
+  function formatPosterLinks(list) {
+    return Array.isArray(list) ? list.join('\n') : '';
+  }
+  /* Read images from a picnic saved in either shape: new posterLinks
+     array, or legacy single posterLink string. Never throws, so old
+     data cannot break listing/detail pages. */
+  function getPosterLinks(picnic) {
+    if (!picnic) return [];
+    try {
+      if (Array.isArray(picnic.posterLinks) && picnic.posterLinks.length) {
+        return parsePosterLinks(picnic.posterLinks);
+      }
+      if (!isBlank(picnic.posterLink)) return parsePosterLinks(picnic.posterLink);
+      if (Array.isArray(picnic.posterLinks)) return [];
+    } catch (e) {
+      var fallback = Array.isArray(picnic.posterLinks) ? picnic.posterLinks
+        : (picnic.posterLink ? [picnic.posterLink] : []);
+      return fallback.map(function (x) { return String(x).trim(); }).filter(Boolean);
+    }
+    return [];
+  }
+  /* Copy of a picnic with posterLinks filled from legacy posterLink and
+     posterLink synced to the first image (for merge/preview/save). */
+  function withPosterLinks(picnic) {
+    var out = {};
+    var src = picnic || {};
+    Object.keys(src).forEach(function (k) { out[k] = src[k]; });
+    out.posterLinks = getPosterLinks(src);
+    out.posterLink = out.posterLinks[0] || '';
+    return out;
+  }
+
   /* Excel cell -> 'YYYY-MM-DD' or '' . Accepts Date, Excel serial number,
      'YYYY-MM-DD', 'DD/MM/YYYY', 'DD-MM-YYYY'. Invalid -> throws. */
   function normalizeDate(input) {
@@ -140,7 +194,7 @@
   /* Import merge rule: blank incoming field preserves existing value;
      literal CLEAR clears the field; anything else replaces. */
   function mergeFields(existing, incoming, fields) {
-    var base = existing || {};
+    var base = existing ? withPosterLinks(existing) : {};
     var out = {};
     fields.forEach(function (f) {
       var v = incoming ? incoming[f] : undefined;
@@ -168,7 +222,8 @@
       var v = merged[f];
       return !(isBlank(v) || (Array.isArray(v) && v.length === 0));
     });
-    return fields.filter(function (f) { return !sameValue(existing[f], merged[f]); });
+    var base = withPosterLinks(existing);
+    return fields.filter(function (f) { return !sameValue(base[f], merged[f]); });
   }
 
   /* Same association + same non-blank date under a different code = possible duplicate. */
@@ -191,6 +246,10 @@
     parseReminders: parseReminders,
     formatReminders: formatReminders,
     parseAttendeeCodes: parseAttendeeCodes,
+    parsePosterLinks: parsePosterLinks,
+    formatPosterLinks: formatPosterLinks,
+    getPosterLinks: getPosterLinks,
+    withPosterLinks: withPosterLinks,
     normalizeDate: normalizeDate,
     normalizeTime: normalizeTime,
     mergeFields: mergeFields,

@@ -110,6 +110,8 @@ module.exports = async (req, res) => {
     const descParts = [p.event, dateText, p.venue, p.address].filter(Boolean);
     const description = descParts.join(' · ') + ' — ACL Picnic';
     const canonical = originOf(req) + '/picnic/' + p.slug;
+    const images = logic.getPosterLinks(p);
+    const mainImage = images[0] || '';
 
     const head =
       '<title>' + esc(title) + ' — ACL Picnic</title>\n' +
@@ -120,18 +122,18 @@ module.exports = async (req, res) => {
       '<meta property="og:title" content="' + esc(title) + '">\n' +
       '<meta property="og:description" content="' + esc(description) + '">\n' +
       '<meta property="og:url" content="' + esc(canonical) + '">\n' +
-      (p.posterLink ? '<meta property="og:image" content="' + esc(p.posterLink) + '">\n' : '') +
-      '<meta name="twitter:card" content="' + (p.posterLink ? 'summary_large_image' : 'summary') + '">\n' +
+      (mainImage ? '<meta property="og:image" content="' + esc(mainImage) + '">\n' : '') +
+      '<meta name="twitter:card" content="' + (mainImage ? 'summary_large_image' : 'summary') + '">\n' +
       '<meta name="twitter:title" content="' + esc(title) + '">\n' +
       '<meta name="twitter:description" content="' + esc(description) + '">\n' +
-      (p.posterLink ? '<meta name="twitter:image" content="' + esc(p.posterLink) + '">\n' : '') +
+      (mainImage ? '<meta name="twitter:image" content="' + esc(mainImage) + '">\n' : '') +
       '<script type="application/ld+json">' + JSON.stringify({
         '@context': 'https://schema.org',
         '@type': 'Event',
         name: title,
         description: description,
         url: canonical,
-        image: p.posterLink || undefined,
+        image: images.length > 1 ? images : (mainImage || undefined),
         startDate: p.date ? (p.date + (p.time ? 'T' + p.time + ':00+06:00' : '')) : undefined,
         location: p.venue ? {
           '@type': 'Place', name: p.venue,
@@ -151,8 +153,24 @@ module.exports = async (req, res) => {
     const body =
       '<p class="detail-back"><a href="/">← সব পিকনিকের তালিকা</a></p>' +
       '<article class="detail-card">' +
-      (p.posterLink
-        ? '<img class="detail-poster" src="' + esc(p.posterLink) + '" alt="' + esc(title) + ' পোস্টার">'
+      (images.length
+        ? '<div class="gallery">' +
+          '<button class="gallery-main" id="galleryMain" type="button" aria-label="ছবি বড় করে দেখুন">' +
+          '<img class="detail-poster" id="galleryImg" src="' + esc(mainImage) + '" alt="' + esc(title) + ' ছবি"></button>' +
+          (images.length > 1
+            ? '<div class="gallery-count" id="galleryCount">🖼️ ' + bnNum(1) + ' / ' + bnNum(images.length) + '</div>' +
+              '<div class="gallery-thumbs">' + images.map((src, i) =>
+                '<button class="gallery-thumb' + (i === 0 ? ' active' : '') +
+                '" type="button" data-gallery-index="' + i + '" aria-label="ছবি ' + bnNum(i + 1) + '">' +
+                '<img src="' + esc(src) + '" alt="" loading="lazy"></button>').join('') + '</div>'
+            : '') +
+          '</div>' +
+          '<div class="lightbox hidden" id="lightbox" role="dialog" aria-label="ছবি">' +
+          '<button class="lightbox-close" id="lightboxClose" type="button" aria-label="বন্ধ করুন">✕</button>' +
+          (images.length > 1 ? '<button class="lightbox-nav lightbox-prev" id="lightboxPrev" type="button" aria-label="আগের ছবি">‹</button>' : '') +
+          '<img id="lightboxImg" src="' + esc(mainImage) + '" alt="' + esc(title) + ' ছবি">' +
+          (images.length > 1 ? '<button class="lightbox-nav lightbox-next" id="lightboxNext" type="button" aria-label="পরের ছবি">›</button>' : '') +
+          '<div class="lightbox-count" id="lightboxCount"></div></div>'
         : '') +
       '<div class="detail-body">' +
       '<div class="assoc">' + esc(p.association) + '</div>' +
@@ -171,6 +189,36 @@ module.exports = async (req, res) => {
       '<button class="btn btn-primary" id="shareBtn" type="button">🔗 Link Share / Copy করুন</button>' +
       '<span class="hint" id="shareStatus"></span></div>' +
       '</div></article>' +
+      '<script>(function(){var images=' + JSON.stringify(images).replace(/</g, '\\u003c') + ';' +
+      'var idx=0;var bn=function(n){return String(n).replace(/[0-9]/g,function(d){return "০১২৩৪৫৬৭৮৯"[Number(d)];});};' +
+      'var mainImg=document.getElementById("galleryImg");if(!mainImg)return;' +
+      'var count=document.getElementById("galleryCount");' +
+      'var lb=document.getElementById("lightbox");var lbImg=document.getElementById("lightboxImg");' +
+      'var lbCount=document.getElementById("lightboxCount");' +
+      'function show(i){idx=(i+images.length)%images.length;mainImg.src=images[idx];lbImg.src=images[idx];' +
+      'if(count)count.textContent="🖼️ "+bn(idx+1)+" / "+bn(images.length);' +
+      'lbCount.textContent=bn(idx+1)+" / "+bn(images.length);' +
+      'document.querySelectorAll("[data-gallery-index]").forEach(function(t){' +
+      't.classList.toggle("active",Number(t.getAttribute("data-gallery-index"))===idx);});}' +
+      'document.querySelectorAll("[data-gallery-index]").forEach(function(t){' +
+      't.addEventListener("click",function(){show(Number(t.getAttribute("data-gallery-index")));});});' +
+      'document.getElementById("galleryMain").addEventListener("click",function(){' +
+      'lb.classList.remove("hidden");show(idx);});' +
+      'function close(){lb.classList.add("hidden");}' +
+      'document.getElementById("lightboxClose").addEventListener("click",close);' +
+      'lb.addEventListener("click",function(e){if(e.target===lb)close();});' +
+      'var prev=document.getElementById("lightboxPrev");var next=document.getElementById("lightboxNext");' +
+      'if(prev)prev.addEventListener("click",function(){show(idx-1);});' +
+      'if(next)next.addEventListener("click",function(){show(idx+1);});' +
+      'document.addEventListener("keydown",function(e){if(lb.classList.contains("hidden"))return;' +
+      'if(e.key==="Escape")close();else if(e.key==="ArrowLeft")show(idx-1);' +
+      'else if(e.key==="ArrowRight")show(idx+1);});' +
+      'var startX=null;[mainImg,lbImg].forEach(function(el){' +
+      'el.addEventListener("touchstart",function(e){startX=e.changedTouches[0].clientX;},{passive:true});' +
+      'el.addEventListener("touchend",function(e){if(startX===null)return;' +
+      'var dx=e.changedTouches[0].clientX-startX;startX=null;' +
+      'if(Math.abs(dx)>40)show(idx+(dx<0?1:-1));},{passive:true});});' +
+      'show(0);})();</script>' +
       '<script>(function(){var b=document.getElementById("shareBtn");' +
       'b.addEventListener("click",function(){var url=window.location.href;' +
       'var title=document.title;' +

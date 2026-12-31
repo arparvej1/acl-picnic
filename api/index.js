@@ -69,6 +69,8 @@ function str(v) { return v === undefined || v === null ? '' : String(v).trim(); 
 
 /* Normalize a picnic coming from the admin form (explicit values, may be empty). */
 function normalizePicnicForm(body) {
+  const posterLinks = logic.parsePosterLinks(
+    body.posterLinks !== undefined ? body.posterLinks : body.posterLink);
   return {
     slug: logic.normalizeSlug(body.slug),
     association: str(body.association),
@@ -78,7 +80,8 @@ function normalizePicnicForm(body) {
     venue: str(body.venue),
     address: str(body.address),
     chiefGuest: str(body.chiefGuest),
-    posterLink: str(body.posterLink),
+    posterLinks,
+    posterLink: posterLinks[0] || '',
     attendeeCodes: logic.parseAttendeeCodes(body.attendeeCodes),
     reminders: logic.parseReminders(body.reminders),
     note: str(body.note)
@@ -86,7 +89,7 @@ function normalizePicnicForm(body) {
 }
 function validatePicnic(p) {
   if (!p.association && !p.event) throw new Error('সমিতির নাম বা অনুষ্ঠানের নাম অন্তত একটা দিতে হবে।');
-  if (p.posterLink && !/^https?:\/\//i.test(p.posterLink)) throw new Error('পোস্টারের link ঠিক নেই। https:// দিয়ে শুরু হতে হবে।');
+  logic.parsePosterLinks(p.posterLinks !== undefined ? p.posterLinks : p.posterLink);
 }
 
 /* Normalize one Excel import row. Blank cells stay blank so mergeFields can
@@ -94,8 +97,15 @@ function validatePicnic(p) {
 function normalizePicnicImportRow(row) {
   const out = { code: cleanCode(row.code, 'Picnic Code') };
   out.slug = str(row.slug).toUpperCase() === 'CLEAR' ? 'CLEAR' : logic.normalizeSlug(row.slug);
-  const textFields = ['association', 'event', 'venue', 'address', 'chiefGuest', 'posterLink', 'note'];
+  const textFields = ['association', 'event', 'venue', 'address', 'chiefGuest', 'note'];
   textFields.forEach((f) => { out[f] = str(row[f]); });
+  const rawPoster = row.posterLinks !== undefined ? row.posterLinks : row.posterLink;
+  if (typeof rawPoster === 'string' && rawPoster.trim().toUpperCase() === 'CLEAR') {
+    out.posterLinks = 'CLEAR';
+  } else {
+    try { out.posterLinks = logic.parsePosterLinks(rawPoster); }
+    catch (e) { throw new Error(out.code + ' row-এর ' + e.message); }
+  }
   out.date = str(row.date).toUpperCase() === 'CLEAR' ? 'CLEAR' : logic.normalizeDate(row.date);
   out.time = str(row.time).toUpperCase() === 'CLEAR' ? 'CLEAR' : logic.normalizeTime(row.time);
   out.attendeeCodes = str(row.attendeeCodes).toUpperCase() === 'CLEAR'
@@ -165,6 +175,8 @@ async function listData(database) {
   employees.forEach((e) => { byCode[e.code] = e; });
   await ensureSlugs(database, picnics);
   picnics.forEach((p) => {
+    p.posterLinks = logic.getPosterLinks(p);
+    p.posterLink = p.posterLinks[0] || '';
     p.attendees = (p.attendeeCodes || []).map((c) => byCode[c]).filter(Boolean);
   });
   employees.sort((a, b) => String(a.code).localeCompare(String(b.code)));
@@ -300,6 +312,8 @@ module.exports = async (req, res) => {
           const row = normalizePicnicImportRow(raw);
           const existing = await database.collection('picnics').findOne({ code: row.code });
           const merged = logic.mergeFields(existing, row, logic.PICNIC_FIELDS);
+          merged.posterLinks = logic.parsePosterLinks(merged.posterLinks);
+          merged.posterLink = merged.posterLinks[0] || '';
           validatePicnic(merged);
           merged.slug = resolveSlug(merged.slug, row.code, merged.date, takenByCode);
           // This row now owns its slug; free its previous slug if changed.

@@ -10,7 +10,8 @@ Excel import/export with preview, PDF printing, and per-event custom reminders.
 ## Features
 
 - **Public view (no login)** — anyone with the link can see upcoming picnics as
-  cards sorted by date: poster image, association, event name, date with
+  cards sorted by date: main poster image (with an image-count badge when a
+  picnic has several images), association, event name, date with
   weekday (Bengali), time, venue, address, chief guest, attendees
   (name + designation + mobile), and notes. Events without a fixed date show
   "তারিখ দেওয়া হয়নি" (date not set yet). Includes live search and a
@@ -19,12 +20,15 @@ Excel import/export with preview, PDF printing, and per-event custom reminders.
   e.g. `/picnic/narayanganj-electric-annual-picnic-2027`, server-rendered
   with title, meta description, Open Graph poster image, canonical URL and
   Event structured data, so search engines and social shares preview it
-  correctly. Includes a share/copy-link button.
+  correctly. Includes a share/copy-link button and an image gallery
+  (thumbnails, lightbox with prev/next, keyboard arrows, mobile swipe);
+  the first image is the main poster used for the card and share preview.
 - **Admin dashboard (`/dashboard`, login at `/login`)** — username +
   password login, then add, edit, and delete picnics one by one.
   Undated picnics are pinned to the top with a "তারিখ দিতে হবে" (date needed)
-  marker so nothing is forgotten. Poster can be added by link or by uploading
-  an image (stored on ImgBB). The date is optional, so an event can be listed
+  marker so nothing is forgotten. Multiple images can be added per picnic
+  by link or by uploading several files at once (stored on ImgBB), with
+  thumbnail previews and up/down reordering — the first is the main image. The date is optional, so an event can be listed
   before its date is final.
 - **Custom reminders per picnic** — each event carries its own reminder list
   (days before + time), e.g. 5 days before, 2 days before, and on the day,
@@ -145,8 +149,11 @@ Rules:
   letters, digits and hyphens). Leave it blank for a new row to auto-generate
   one from code + date; a duplicate slug is rejected in the import preview.
 - **Date** is `YYYY-MM-DD`; leave it blank if the date is not fixed yet.
-- **Poster Link** holds a link only — images are never embedded in the Excel
-  file, so it stays small and the poster keeps its resolution.
+- **Poster Link** holds links only — images are never embedded in the Excel
+  file, so it stays small and the poster keeps its resolution. Several image
+  links can go in one cell, separated by line breaks (or commas); the first
+  is the main poster. Export writes them line-break-separated. `CLEAR`
+  removes all images; a blank cell keeps the existing ones.
 - **Attendee Codes** is a comma-separated list of employee codes,
   e.g. `EMP-001, EMP-002`.
 - **Reminders** looks like `2d 09:00, 0d 07:00` (2 days before at 09:00, and
@@ -157,7 +164,7 @@ Rules:
   updates, and exactly which fields will change. If another picnic already
   has the same association + date under a different code, a duplicate warning
   is shown.
-- Export produces the same format (poster as link), so you can export, edit,
+- Export produces the same format (poster image links, one per line in the cell), so you can export, edit,
   and re-import to update.
 
 ## Security notes
