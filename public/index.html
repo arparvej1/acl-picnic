@@ -199,6 +199,16 @@
         <button id="btnTelegramTestDm" class="btn" type="button">✉️ Private Test পাঠান</button>
       </div>
       <div class="field">
+        <label><input type="checkbox" id="chkAdminReminder">
+        👑 Admin-কে সব পিকনিকের reminder পাঠানো (সব পিকনিকের জন্য একটাই switch)
+        <span id="adminReminderState"></span></label>
+        <p class="hint">এই একটা switch-ই সব পিকনিকের জন্য — আলাদা আলাদা
+        পিকনিকে on/off করতে হবে না। চালু থাকলে inbox admin attendee
+        তালিকায় না থাকলেও প্রতিটা পিকনিকের reminder পাবেন। বন্ধ করলে
+        কোনো পিকনিকেরই admin copy যাবে না — attendee-দের reminder
+        আগের মতোই যাবে।</p>
+      </div>
+      <div class="field">
         <label><input type="checkbox" id="chkGroupReminder">
         Group-এও reminder পাঠান (default বন্ধ — চালু করলে group-এর সবাই পাবে)</label>
       </div>

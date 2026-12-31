@@ -1402,7 +1402,11 @@ async function loadTelegramStatus() {
           'করুন। Key chat-এ কাউকে দেবেন না।</div>') +
       (d.configured
         ? '<div>✅ Private Telegram reminder চালু আছে — poster ছবি, যারা যাবেন তাদের নাম + phone number আর link-সহ যাবে।</div>' +
-          (d.admin
+          (d.adminReminderEnabled === false
+            ? '<div>👑 Admin-কে সব পিকনিকের reminder পাঠানো <b>বন্ধ</b> ' +
+              'আছে — নিচের switch থেকে চালু করা যাবে। Attendee-দের ' +
+              'reminder আগের মতোই যাবে।</div>'
+            : d.admin
             ? '<div>👑 Admin <b>' + esc(d.admin.name) + '</b> সব পিকনিকের ' +
               'reminder পাবেন — attendee তালিকায় না থাকলেও। Admin নিজে ' +
               'attendee হলে একবারই যাবে।</div>'
@@ -1417,6 +1421,9 @@ async function loadTelegramStatus() {
       ? '🔌 Webhook আবার চালু করুন' : '🔌 Webhook চালু করুন';
     $('btnTelegramWebhookOff').classList.toggle('hidden', !d.webhookActive);
     $('chkGroupReminder').checked = !!d.groupReminder;
+    $('chkAdminReminder').checked = d.adminReminderEnabled !== false;
+    $('adminReminderState').textContent =
+      d.adminReminderEnabled === false ? '— এখন বন্ধ আছে' : '— এখন চালু আছে';
     const sel = $('telegramTestEmployee');
     const conn = state.employees.filter((e) => e.telegramChatId);
     sel.innerHTML = conn.length
@@ -1474,6 +1481,32 @@ async function telegramTokenClear() {
       : 'Dashboard token বাদ হয়েছে। এখন Vercel env-এর token চলবে।');
     await loadTelegramStatus();
   } catch (err) { toast(err.message, true); }
+}
+async function telegramAdminReminderToggle() {
+  const chk = $('chkAdminReminder');
+  if (!chk.checked) {
+    const yes = await confirmModal(
+      'Admin-কে সব পিকনিকের reminder পাঠানো বন্ধ করবেন? বন্ধ থাকলে ' +
+      'admin আর প্রতিটা পিকনিকের reminder copy পাবেন না। তবে যারা ' +
+      'picnic-এ যাবেন, সেই attendee-দের reminder আগের মতোই যেতেই ' +
+      'থাকবে, আর bot inbox-এর alert-ও আগের মতোই আসবে। পরে চাইলে ' +
+      'এই switch থেকেই আবার চালু করা যাবে।',
+      'হ্যাঁ, বন্ধ করুন');
+    if (!yes) { chk.checked = true; return; }
+  }
+  try {
+    const d = await api('/api/telegram/settings', {
+      method: 'POST',
+      body: JSON.stringify({ adminReminderEnabled: chk.checked })
+    });
+    chk.checked = d.adminReminderEnabled !== false;
+    $('adminReminderState').textContent = chk.checked
+      ? '— এখন চালু আছে' : '— এখন বন্ধ আছে';
+    toast(chk.checked
+      ? '✅ Admin-কে সব পিকনিকের reminder পাঠানো চালু হলো।'
+      : '⏹️ Admin-কে সব পিকনিকের reminder পাঠানো বন্ধ হলো। Attendee-দের reminder আগের মতোই যাবে।');
+    await loadTelegramStatus();
+  } catch (err) { toast(err.message, true); await loadTelegramStatus(); }
 }
 async function telegramGroupToggle() {
   try {
@@ -1772,6 +1805,7 @@ $('btnTelegramTokenSave').addEventListener('click', telegramTokenSave);
 $('btnTelegramTokenClear').addEventListener('click', telegramTokenClear);
 $('btnTelegramWebhookOff').addEventListener('click', telegramWebhookOff);
 $('chkGroupReminder').addEventListener('change', telegramGroupToggle);
+$('chkAdminReminder').addEventListener('change', telegramAdminReminderToggle);
 $('btnCopyConnectLinks').addEventListener('click', copyAllConnectLinks);
 $('btnCopyTelegramInstructions').addEventListener('click', copyTelegramInstructions);
 $('btnCopyTelegramInstructions2').addEventListener('click', copyTelegramInstructions);

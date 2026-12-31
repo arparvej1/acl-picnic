@@ -763,10 +763,12 @@ function siteUrl(req) {
   return proto + '://' + host;
 }
 /* App settings (single doc). Group reminder defaults OFF: reminders go
-   privately to attendees only, so nobody else is disturbed. */
+   privately to attendees only, so nobody else is disturbed. Admin
+   all-picnic reminder defaults ON (dashboard toggle can turn it off). */
 async function getSettings(database) {
   const doc = await database.collection('settings').findOne({ _id: 'app' });
   return { groupReminder: !!(doc && doc.groupReminder),
+    adminReminderEnabled: !(doc && doc.adminReminderEnabled === false),
     adminChatId: doc && doc.adminChatId ? String(doc.adminChatId) : '' };
 }
 async function setSettings(database, patch) {
@@ -992,7 +994,11 @@ async function claimReminder(database, key, picnic, reminder, employeeCode) {
    The inbox admin (settings.adminChatId) also gets every picnic's
    reminder regardless of the attendee list, deduped under its own
    admin key; if the admin is a connected attendee of that picnic the
-   attendee copy is the only one sent. No admin set: skipped silently. */
+   attendee copy is the only one sent. No admin set: skipped silently.
+   Dashboard toggle settings.adminReminderEnabled (default ON) can turn
+   the admin copy off; while off the admin dedupe key is never claimed,
+   so turning it back on the same day can still send. Attendee and
+   group reminders are unaffected either way. */
 async function runTelegramReminders(database, req) {
   const cfg = await effectiveTelegramConfig(database);
   const missing = telegramMissing(cfg);
@@ -1007,6 +1013,7 @@ async function runTelegramReminders(database, req) {
   const now = new Date();
   let sentPrivate = 0, sentGroup = 0, adminSent = 0, skipped = 0;
   const adminChatId = settings.adminChatId ? String(settings.adminChatId) : '';
+  const adminReminderOn = settings.adminReminderEnabled !== false;
   let sentPhoto = 0, sentText = 0, photoFallbacks = 0;
   const tally = (r) => { if (r.via === 'photo') sentPhoto++; else sentText++;
     if (r.photoFallback) photoFallbacks++; };
@@ -1026,7 +1033,7 @@ async function runTelegramReminders(database, req) {
         // Admin attending with the same chat: claim the admin key too,
         // so the admin copy never repeats this one (and if the admin
         // copy already went out earlier, skip this duplicate).
-        const isAdminChat = !!adminChatId &&
+        const isAdminChat = adminReminderOn && !!adminChatId &&
           String(attendee.telegramChatId) === adminChatId;
         const adminKey = logic.reminderKey(picnic, reminder, 'admin');
         if (isAdminChat &&
@@ -1046,7 +1053,7 @@ async function runTelegramReminders(database, req) {
           errors.push(picnic.code + '/' + attendee.code + ': ' + e.message);
         }
       }
-      if (adminChatId && !(picnic.attendees || []).some((a) =>
+      if (adminReminderOn && adminChatId && !(picnic.attendees || []).some((a) =>
           a.telegramChatId && String(a.telegramChatId) === adminChatId)) {
         const key = logic.reminderKey(picnic, reminder, 'admin');
         if (!await claimReminder(database, key, picnic, reminder, 'admin')) {
@@ -1647,6 +1654,7 @@ module.exports = async (req, res) => {
         lastErrorDate: webhook.lastErrorDate,
         webhookError,
         groupReminder: settings.groupReminder,
+        adminReminderEnabled: settings.adminReminderEnabled,
         admin: await adminSubscriberInfo(database, settings),
         inboxUnread: await inboxUnreadCount(database),
         claudeAccessSet: !!(process.env.MUSE_API_KEY || '').trim(),
@@ -1655,9 +1663,18 @@ module.exports = async (req, res) => {
     }
     if (parts[0] === 'telegram' && parts[1] === 'settings' && method === 'POST') {
       const body = await readBody(req);
-      const settings = await setSettings(database,
-        { groupReminder: body.groupReminder === true });
-      return send(res, 200, { ok: true, groupReminder: settings.groupReminder });
+      // Patch only the fields sent, so one toggle never resets the other.
+      const patch = {};
+      if (Object.prototype.hasOwnProperty.call(body, 'groupReminder')) {
+        patch.groupReminder = body.groupReminder === true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, 'adminReminderEnabled')) {
+        patch.adminReminderEnabled = body.adminReminderEnabled === true;
+      }
+      const settings = await setSettings(database, patch);
+      return send(res, 200, { ok: true,
+        groupReminder: settings.groupReminder,
+        adminReminderEnabled: settings.adminReminderEnabled });
     }
     if (parts[0] === 'telegram' && parts[1] === 'webhook-setup' && method === 'POST') {
       const cfg = await effectiveTelegramConfig(database);
