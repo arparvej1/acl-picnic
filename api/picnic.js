@@ -100,7 +100,7 @@ module.exports = async (req, res) => {
     if (!p) return notFound(res);
 
     const employees = await database.collection('employees')
-      .find({}, { projection: { _id: 0 } }).toArray();
+      .find({}, { projection: { _id: 0, telegramChatId: 0, telegramUsername: 0 } }).toArray();
     const byCode = {};
     employees.forEach((e) => { byCode[e.code] = e; });
     const attendees = (p.attendeeCodes || []).map((c) => byCode[c]).filter(Boolean);
