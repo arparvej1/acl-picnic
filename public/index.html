@@ -47,15 +47,20 @@
   <section id="adminPanel" class="admin-panel hidden">
     <div class="admin-head">
       <h2>Dashboard</h2>
-      <div class="tabs">
-        <button class="tab active" data-tab="picnics" type="button">পিকনিক</button>
-        <button class="tab" data-tab="employees" type="button">Employee List</button>
-        <button class="tab" data-tab="excel" type="button">Excel Import / Export</button>
-        <button class="tab" data-tab="telegram" type="button">Telegram Reminder</button>
-      </div>
+      <nav class="tabs">
+        <a class="tab" data-tab="overview" href="/dashboard">সারসংক্ষেপ</a>
+        <a class="tab" data-tab="picnics" href="/dashboard/picnics">পিকনিক</a>
+        <a class="tab" data-tab="employees" href="/dashboard/employees">Employee List</a>
+        <a class="tab" data-tab="excel" href="/dashboard/excel">Excel Import / Export</a>
+        <a class="tab" data-tab="telegram" href="/dashboard/telegram">Telegram Reminder</a>
+      </nav>
     </div>
 
-    <div id="tab-picnics" class="tab-body">
+    <div id="tab-overview" class="tab-body">
+      <div id="dashboardOverview"></div>
+    </div>
+
+    <div id="tab-picnics" class="tab-body hidden">
       <div class="row-between">
         <p class="hint">তারিখ ছাড়া পিকনিক সবার উপরে থাকবে — ওগুলোর তারিখ দিতে হবে।</p>
         <button id="btnAddPicnic" class="btn btn-primary" type="button">+ নতুন পিকনিক</button>
@@ -96,7 +101,7 @@
       তাদেরকে <b>private message</b>-এ যাবে, অন্য কেউ বিরক্ত হবে না:
       default দুই দিন আগে সকাল ৯টা আর পিকনিকের দিন সকাল ৭টা; পিকনিক অনুযায়ী custom reminder থাকলে সেটাই চলবে।
       Reminder পেতে প্রত্যেক employee-কে একবার connect করতে হবে, দুইভাবে করা যাবে:
-      (১) ওনার নিজের connect link (Employee List tab-এ আছে) click করে Start, অথবা
+      (১) ওনার নিজের connect link (<a href="/dashboard/employees" data-dashboard-link>Employee List page</a>-এ আছে) click করে Start, অথবা
       (২) <b>@aclelectrical_bot</b>-এ Start চেপে "📱 Mobile Number Share করুন" button-এ
       নিজের mobile number share করে — website employee list-এর সাথে মিলিয়ে চিনে নেবে।</p>
       <div class="excel-actions">

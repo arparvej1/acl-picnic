@@ -40,7 +40,14 @@ main { padding: 20px 0 48px; }
 .admin-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
 .admin-head h2 { margin: 0; }
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-.tab { border: 1px solid #b9cdb4; background: #f2f7f0; padding: 7px 13px; border-radius: 999px; cursor: pointer; font-family: inherit; font-size: 15px; }
+.tab { border: 1px solid #b9cdb4; background: #f2f7f0; padding: 7px 13px; border-radius: 999px; cursor: pointer; font-family: inherit; font-size: 15px; color: #14532d; text-decoration: none; }
+.overview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; margin: 14px 0; }
+.overview-card { display: block; background: #f2f7f0; border: 1px solid #dbe7d7; border-radius: 14px; padding: 16px; color: inherit; text-decoration: none; }
+.overview-card:hover { border-color: #1d7a43; background: #e8f3e4; }
+.overview-icon { font-size: 28px; }
+.overview-value { font-size: 24px; font-weight: 700; color: #14532d; margin: 6px 0 2px; }
+.overview-title { font-weight: 700; }
+.overview-sub { color: #4b5d48; font-size: 14px; margin-top: 2px; }
 .tab.active { background: #1d7a43; color: #fff; border-color: #1d7a43; }
 .row-between { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
 .admin-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #dbe7d7; border-radius: 10px; margin-bottom: 8px; flex-wrap: wrap; }

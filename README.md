@@ -25,6 +25,11 @@ Excel import/export with preview, PDF printing, and per-event custom reminders.
   the first image is the main poster used for the card and share preview.
 - **Admin dashboard (`/dashboard`, login at `/login`)** — username +
   password login, then add, edit, and delete picnics one by one.
+  Every dashboard section has its own URL: `/dashboard` (overview with
+  summary counts), `/dashboard/picnics`, `/dashboard/employees`,
+  `/dashboard/excel`, and `/dashboard/telegram`. Direct visits and
+  refreshes work on each URL, browser back/forward works, and opening
+  one while signed out returns you to that same page after login.
   Undated picnics are pinned to the top with a "তারিখ দিতে হবে" (date needed)
   marker so nothing is forgotten. Multiple images can be added per picnic
   by link or by uploading several files at once (stored on ImgBB), with
@@ -65,7 +70,7 @@ public/            Static frontend (public view + admin panel, single page)
 api/index.js       Serverless API: public GET list; admin-only mutations
 api/picnic.js      Server-rendered /picnic/<slug> detail page with SEO meta
 docs/              Sample import workbook and notes
-vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /api/*
+vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<section>, /api/*
 ```
 
 - **Public view** (`/`) reads `GET /api/picnics` — no authentication.
@@ -73,8 +78,12 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /api/*
   validated (`a-z0-9-`), unique, editable in the dashboard and in Excel,
   and auto-generated from code + date when left blank.
 - **Login** is at `/login` (username from `ADMIN_USERNAME`, default `admin`;
-  password from `ADMIN_PASSWORD`); **dashboard** is at `/dashboard` and
-  redirects to `/login` when not signed in.
+  password from `ADMIN_PASSWORD`); **dashboard** sections live at
+  `/dashboard` (overview), `/dashboard/picnics`, `/dashboard/employees`,
+  `/dashboard/excel` and `/dashboard/telegram`. Opening any of them
+  while signed out redirects to `/login?next=<that page>` and returns
+  there after login. Unknown dashboard sub-paths fall back to
+  `/dashboard`.
 - **Admin dashboard** logs in with username + password; the server issues an HMAC-signed,
   `httpOnly` session cookie. Every mutation is verified server-side.
 - **Employee panel** is part of the admin UI; picnic attendees reference
@@ -239,7 +248,11 @@ Rules:
    Framework Preset **Other**, Root Directory এই folder-টাই।
 3. **Environment Variables** দিন: `MONGODB_URI`, `MONGODB_DB=aclPicnicDB`,
    `ADMIN_PASSWORD`, চাইলে `ADMIN_USERNAME` (না দিলে `admin`), `SESSION_SECRET`
-   আর `IMGBB_API_KEY`। তারপর Deploy। Admin login: `/login`, dashboard: `/dashboard`।
+   আর `IMGBB_API_KEY`। তারপর Deploy। Admin login: `/login`, dashboard:
+   `/dashboard` (সারসংক্ষেপ), `/dashboard/picnics` (পিকনিক),
+   `/dashboard/employees` (Employee List), `/dashboard/excel`
+   (Excel Import/Export), `/dashboard/telegram` (Telegram Reminder) —
+   প্রতিটার আলাদা URL, সরাসরি খোলা যাবে।
 4. **প্রথম তথ্য:** site খুলে Admin Login করে `acl-picnic-initial-import.xlsx`
    import করুন, preview দেখে Confirm করুন। তারপর Employee List-এ employee
    যোগ করে প্রতিটা পিকনিকে কে কে যাবে select করুন, আর share link-টা

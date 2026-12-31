@@ -3,6 +3,7 @@
     { "source": "/picnic/:slug", "destination": "/api/picnic.js?slug=:slug" },
     { "source": "/login", "destination": "/index.html" },
     { "source": "/dashboard", "destination": "/index.html" },
+    { "source": "/dashboard/:section", "destination": "/index.html" },
     { "source": "/api/:path*", "destination": "/api/index.js?path=:path*" }
   ],
   "crons": [

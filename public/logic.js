@@ -380,6 +380,37 @@
     return String(authHeader||'')==='Bearer '+secret;
   }
 
+  /* --- Dashboard routes: every section has its own URL --- */
+  var DASHBOARD_SECTIONS = ['overview', 'picnics', 'employees', 'excel', 'telegram'];
+  function normalizePath(path){
+    var p = String(path || '/').split('?')[0].split('#')[0];
+    if (p.charAt(0) !== '/') p = '/' + p;
+    return p.replace(/\/+$/, '') || '/';
+  }
+  /* '/dashboard' -> 'overview', '/dashboard/employees' -> 'employees',
+     unknown dashboard sub-path -> null, non-dashboard -> null. */
+  function dashboardSectionFromPath(path){
+    var p = normalizePath(path);
+    if (p === '/dashboard') return 'overview';
+    var m = p.match(/^\/dashboard\/([a-z]+)$/);
+    if (m && DASHBOARD_SECTIONS.indexOf(m[1]) !== -1 && m[1] !== 'overview') return m[1];
+    return null;
+  }
+  function isDashboardPath(path){
+    var p = normalizePath(path);
+    return p === '/dashboard' || p.indexOf('/dashboard/') === 0;
+  }
+  function dashboardPathForSection(section){
+    return (!section || section === 'overview')
+      ? '/dashboard' : '/dashboard/' + section;
+  }
+  /* Only allow returning to a known dashboard URL after login,
+     never to an external or arbitrary path. */
+  function safeLoginNext(next){
+    var section = dashboardSectionFromPath(next);
+    return section ? dashboardPathForSection(section) : '/dashboard';
+  }
+
 
   return {
     PICNIC_FIELDS: PICNIC_FIELDS,
@@ -414,6 +445,12 @@
     normalizeBdMobile: normalizeBdMobile,
     escapeTelegramHtml: escapeTelegramHtml,
     formatTelegramMessage: formatTelegramMessage,
-    isCronAuthorized: isCronAuthorized
+    isCronAuthorized: isCronAuthorized,
+    DASHBOARD_SECTIONS: DASHBOARD_SECTIONS,
+    normalizePath: normalizePath,
+    dashboardSectionFromPath: dashboardSectionFromPath,
+    isDashboardPath: isDashboardPath,
+    dashboardPathForSection: dashboardPathForSection,
+    safeLoginNext: safeLoginNext
   };
 });

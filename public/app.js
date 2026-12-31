@@ -6,7 +6,14 @@ const BN_DAYS = ['রবিবার', 'সোমবার', 'মঙ্গলব
 const BN_MONTHS = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই',
   'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'];
 const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
-const ROUTE = window.location.pathname.replace(/\/+$/, '') || '/';
+let ROUTE = L.normalizePath(window.location.pathname);
+const DASHBOARD_TITLES = {
+  overview: 'Dashboard — ACL Picnic',
+  picnics: 'পিকনিক — Dashboard — ACL Picnic',
+  employees: 'Employee List — Dashboard — ACL Picnic',
+  excel: 'Excel Import / Export — Dashboard — ACL Picnic',
+  telegram: 'Telegram Reminder — Dashboard — ACL Picnic'
+};
 const FIELD_LABELS = {
   slug: 'SEO URL (Slug)', association: 'সমিতি', event: 'অনুষ্ঠান', date: 'তারিখ', time: 'সময়', venue: 'স্থান',
   address: 'ঠিকানা', chiefGuest: 'প্রধান অতিথি', posterLink: 'ছবি (Poster Link)', posterLinks: 'ছবি (Poster Link)',
@@ -227,9 +234,61 @@ async function copyTelegramInstructions() {
   await copyText(text, '✅ নির্দেশনা copy হয়েছে। সবাইকে forward করে দিন।');
 }
 
+function renderDashboardOverview() {
+  const today = L.dhakaParts(new Date()).date;
+  const upcoming = sortDated(state.picnics.filter((p) => p.date && p.date >= today));
+  const dateless = state.picnics.filter((p) => !p.date);
+  const connected = state.employees.filter((e) => e.telegramChatId).length;
+  const next = upcoming[0];
+  const card = (href, icon, title, value, sub) =>
+    '<a class="overview-card" href="' + href + '" data-dashboard-link>' +
+    '<div class="overview-icon">' + icon + '</div>' +
+    '<div class="overview-value">' + esc(value) + '</div>' +
+    '<div class="overview-title">' + esc(title) + '</div>' +
+    (sub ? '<div class="overview-sub">' + sub + '</div>' : '') + '</a>';
+  $('dashboardOverview').innerHTML =
+    (dateless.length
+      ? '<div class="warn">⚠️ ' + bnNum(dateless.length) +
+        'টি পিকনিকের তারিখ দেওয়া হয়নি। <a href="/dashboard/picnics" data-dashboard-link>পিকনিক page-এ গিয়ে তারিখ দিন →</a></div>'
+      : '') +
+    '<div class="overview-grid">' +
+    card('/dashboard/picnics', '🌳', 'মোট পিকনিক', bnNum(state.picnics.length) + 'টি',
+      'আসন্ন: ' + bnNum(upcoming.length) + 'টি') +
+    card('/dashboard/picnics', '📅', 'পরের পিকনিক',
+      next ? formatDateBn(next.date) : 'নেই',
+      next ? esc(next.event || next.association) : '') +
+    card('/dashboard/employees', '👥', 'Employee', bnNum(state.employees.length) + ' জন',
+      'Telegram connected: ' + bnNum(connected) + ' জন') +
+    card('/dashboard/telegram', '🔔', 'Telegram Reminder',
+      bnNum(connected) + ' / ' + bnNum(state.employees.length),
+      'connect করা employee') +
+    card('/dashboard/excel', '📊', 'Excel Import / Export', 'Excel',
+      'একসাথে অনেক তথ্য update করুন') +
+    '</div>' +
+    '<p class="hint">প্রতিটা অংশের আলাদা link আছে, যেমন ' +
+    '<code>/dashboard/employees</code> — সরাসরি ওই link খুললেই ওই page আসবে।</p>';
+}
+
+/* Show the dashboard section named by the current URL and mark its tab. */
+function applyDashboardSection() {
+  const section = L.dashboardSectionFromPath(ROUTE) || 'overview';
+  document.querySelectorAll('.tab').forEach((t) => {
+    const active = t.dataset.tab === section;
+    t.classList.toggle('active', active);
+    if (active) t.setAttribute('aria-current', 'page');
+    else t.removeAttribute('aria-current');
+  });
+  L.DASHBOARD_SECTIONS.forEach((name) => {
+    $('tab-' + name).classList.toggle('hidden', name !== section);
+  });
+  if (section === 'overview') renderDashboardOverview();
+  if (section === 'telegram') loadTelegramStatus();
+  return section;
+}
+
 function renderAll() {
   const onLogin = ROUTE === '/login';
-  const onDashboard = ROUTE === '/dashboard';
+  const onDashboard = L.isDashboardPath(ROUTE);
   $('btnDashboard').classList.toggle('hidden', !(state.admin && !onDashboard));
   $('btnLogout').classList.toggle('hidden', !state.admin);
   $('btnPdf').classList.toggle('hidden', onLogin);
@@ -239,11 +298,21 @@ function renderAll() {
   const foot = $('footerAdminLink');
   foot.textContent = state.admin ? 'Dashboard' : 'Admin Login';
   foot.href = state.admin ? '/dashboard' : '/login';
+  const section = onDashboard ? applyDashboardSection() : null;
   document.title = onLogin ? 'Admin Login — ACL Picnic'
-    : onDashboard ? 'Dashboard — ACL Picnic'
+    : onDashboard ? DASHBOARD_TITLES[section]
     : 'ACL Picnic — বনভোজন ও মিলন মেলার তালিকা';
   renderCards();
   if (state.admin && onDashboard) { renderAdminPicnics(); renderAdminEmployees(); }
+}
+
+/* Move between dashboard sections without a full page reload. */
+function navigateDashboard(path) {
+  const target = L.safeLoginNext(path);
+  if (target !== ROUTE) window.history.pushState(null, '', target);
+  ROUTE = target;
+  renderAll();
+  window.scrollTo(0, 0);
 }
 
 async function loadData() {
@@ -252,12 +321,18 @@ async function loadData() {
     state.picnics = (data.picnics || []).map((p) => L.withPosterLinks(p));
     state.employees = data.employees || [];
     state.admin = !!data.admin;
-    if (ROUTE === '/dashboard' && !state.admin) {
-      window.location.replace('/login');
+    if (L.isDashboardPath(ROUTE) && !state.admin) {
+      window.location.replace('/login?next=' +
+        encodeURIComponent(L.safeLoginNext(ROUTE)));
       return;
     }
+    if (L.isDashboardPath(ROUTE) && !L.dashboardSectionFromPath(ROUTE)) {
+      window.history.replaceState(null, '', '/dashboard');
+      ROUTE = '/dashboard';
+    }
     if (ROUTE === '/login' && state.admin) {
-      window.location.replace('/dashboard');
+      const next = new URLSearchParams(window.location.search).get('next');
+      window.location.replace(L.safeLoginNext(next));
       return;
     }
     $('loading').classList.add('hidden');
@@ -304,7 +379,8 @@ async function doLogin() {
         password: $('loginPassword').value
       })
     });
-    window.location.replace('/dashboard');
+    const next = new URLSearchParams(window.location.search).get('next');
+    window.location.replace(L.safeLoginNext(next));
   } catch (err) {
     errBox.textContent = err.message;
     errBox.classList.remove('hidden');
@@ -375,7 +451,7 @@ function openPicnicForm(p) {
         '<span><b>' + esc(e.name) + '</b> (' + esc(e.code) + ')' +
         (e.designation ? ' — ' + esc(e.designation) : '') +
         (e.mobile ? ' · ' + esc(bnNum(e.mobile)) : '') + '</span></label>').join('') + '</div>'
-    : '<p class="hint">Employee list খালি। আগে Employee List tab থেকে employee যোগ করুন।</p>';
+    : '<p class="hint">Employee list খালি। আগে <a href="/dashboard/employees">Employee List page</a> থেকে employee যোগ করুন।</p>';
 
   openModal('<h3>' + (isNew ? 'নতুন পিকনিক যোগ করুন' : 'পিকনিক Edit করুন (' + esc(p.code) + ')') + '</h3>' +
     (isNew ? '<div class="field"><label>Code (খালি রাখলে নিজে থেকে বসবে, যেমন PIC-009)</label>' +
@@ -897,14 +973,31 @@ $('importFile').addEventListener('change', (e) => {
   e.target.value = '';
 });
 $('searchBox').addEventListener('input', (e) => { state.search = e.target.value.trim(); renderCards(); });
-document.querySelectorAll('.tab').forEach((tab) => {
-  tab.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
-    tab.classList.add('active');
-    ['picnics', 'employees', 'excel', 'telegram'].forEach((name) => {
-      $('tab-' + name).classList.toggle('hidden', name !== tab.dataset.tab);
-    });
-    if (tab.dataset.tab === 'telegram') loadTelegramStatus();
-  });
+/* Dashboard tab/overview links change the URL without reloading;
+   modifier-click / middle-click still opens the real link normally. */
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('a.tab, a[data-dashboard-link]');
+  if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+  const path = L.normalizePath(new URL(link.href).pathname);
+  if (!L.dashboardSectionFromPath(path)) return;
+  e.preventDefault();
+  navigateDashboard(path);
+});
+window.addEventListener('popstate', () => {
+  ROUTE = L.normalizePath(window.location.pathname);
+  if (L.isDashboardPath(ROUTE) && !state.admin) {
+    window.location.replace('/login?next=' +
+      encodeURIComponent(L.safeLoginNext(ROUTE)));
+    return;
+  }
+  if (L.isDashboardPath(ROUTE) && !L.dashboardSectionFromPath(ROUTE)) {
+    window.history.replaceState(null, '', '/dashboard');
+    ROUTE = '/dashboard';
+  }
+  if (ROUTE === '/login' && state.admin) {
+    window.location.replace('/dashboard');
+    return;
+  }
+  renderAll();
 });
 loadData();
