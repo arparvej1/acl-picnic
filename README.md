@@ -1,7 +1,7 @@
 # ACL Picnic
 
 A lightweight picnic / annual get-together (bonbhojon) list manager with a public
-shareable view, a password-protected admin panel, an employee directory,
+shareable view with a unique SEO URL per picnic, a username/password-protected admin dashboard, an employee directory,
 Excel import/export with preview, PDF printing, and per-event custom reminders.
 
 **Live demo:** _Coming soon — link will be added after deployment._
@@ -15,7 +15,13 @@ Excel import/export with preview, PDF printing, and per-event custom reminders.
   (name + designation + mobile), and notes. Events without a fixed date show
   "তারিখ দেওয়া হয়নি" (date not set yet). Includes live search and a
   print-friendly **PDF** export.
-- **Admin panel (password login)** — add, edit, and delete picnics one by one.
+- **Unique SEO URL per picnic** — every event gets its own shareable page,
+  e.g. `/picnic/narayanganj-electric-annual-picnic-2027`, server-rendered
+  with title, meta description, Open Graph poster image, canonical URL and
+  Event structured data, so search engines and social shares preview it
+  correctly. Includes a share/copy-link button.
+- **Admin dashboard (`/dashboard`, login at `/login`)** — username +
+  password login, then add, edit, and delete picnics one by one.
   Undated picnics are pinned to the top with a "তারিখ দিতে হবে" (date needed)
   marker so nothing is forgotten. Poster can be added by link or by uploading
   an image (stored on ImgBB). The date is optional, so an event can be listed
@@ -53,12 +59,19 @@ public/            Static frontend (public view + admin panel, single page)
   logic.js         Pure helpers (reminder parsing, import merge rules) — unit-testable
   styles.css       Styling incl. print stylesheet for PDF export
 api/index.js       Serverless API: public GET list; admin-only mutations
+api/picnic.js      Server-rendered /picnic/<slug> detail page with SEO meta
 docs/              Sample import workbook and notes
-vercel.json        Rewrites /api/* to the serverless function
+vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /api/*
 ```
 
-- **Public view** reads `GET /api/picnic` — no authentication.
-- **Admin panel** logs in with a password; the server issues an HMAC-signed,
+- **Public view** (`/`) reads `GET /api/picnics` — no authentication.
+- **Picnic pages** live at `/picnic/<slug>`; the slug is stored per picnic,
+  validated (`a-z0-9-`), unique, editable in the dashboard and in Excel,
+  and auto-generated from code + date when left blank.
+- **Login** is at `/login` (username from `ADMIN_USERNAME`, default `admin`;
+  password from `ADMIN_PASSWORD`); **dashboard** is at `/dashboard` and
+  redirects to `/login` when not signed in.
+- **Admin dashboard** logs in with username + password; the server issues an HMAC-signed,
   `httpOnly` session cookie. Every mutation is verified server-side.
 - **Employee panel** is part of the admin UI; picnic attendees reference
   employee codes, and the public view resolves them to name/designation/mobile.
@@ -105,7 +118,8 @@ Then open the local URL, log in as admin, and import
 |---|---|---|
 | `MONGODB_URI` | Yes | MongoDB Atlas connection string |
 | `MONGODB_DB` | No | Database name (default `aclPicnicDB`) |
-| `ADMIN_PASSWORD` | Yes | Password for the admin panel |
+| `ADMIN_USERNAME` | No | Admin username for `/login` (default `admin`) |
+| `ADMIN_PASSWORD` | Yes | Admin password for `/login` |
 | `SESSION_SECRET` | No | Secret for signing the session cookie (falls back to `ADMIN_PASSWORD`) |
 | `IMGBB_API_KEY` | No | Enables poster image upload to ImgBB; without it, posters are link-only |
 
@@ -118,7 +132,7 @@ The workbook has two sheets. A ready-to-try fictional example is in
 [`docs/sample-import.xlsx`](docs/sample-import.xlsx).
 
 **Picnics** columns:
-`Code, Association, Event, Date, Time, Venue, Address, Chief Guest, Poster Link, Attendee Codes, Reminders, Note`
+`Code, Slug, Association, Event, Date, Time, Venue, Address, Chief Guest, Poster Link, Attendee Codes, Reminders, Note`
 
 **Employees** columns:
 `Code, Name, Mobile, Designation`
@@ -127,6 +141,9 @@ Rules:
 
 - Rows are matched by **Code** — re-importing the same code updates that row
   instead of creating a duplicate.
+- **Slug** is the picnic's unique SEO URL part (`/picnic/<slug>`, lowercase
+  letters, digits and hyphens). Leave it blank for a new row to auto-generate
+  one from code + date; a duplicate slug is rejected in the import preview.
 - **Date** is `YYYY-MM-DD`; leave it blank if the date is not fixed yet.
 - **Poster Link** holds a link only — images are never embedded in the Excel
   file, so it stays small and the poster keeps its resolution.
@@ -182,7 +199,8 @@ Rules:
 2. **Vercel project:** repo import করে project-এর নাম দিন **`acl-picnic`**,
    Framework Preset **Other**, Root Directory এই folder-টাই।
 3. **Environment Variables** দিন: `MONGODB_URI`, `MONGODB_DB=aclPicnicDB`,
-   `ADMIN_PASSWORD`, চাইলে `SESSION_SECRET` আর `IMGBB_API_KEY`। তারপর Deploy।
+   `ADMIN_PASSWORD`, চাইলে `ADMIN_USERNAME` (না দিলে `admin`), `SESSION_SECRET`
+   আর `IMGBB_API_KEY`। তারপর Deploy। Admin login: `/login`, dashboard: `/dashboard`।
 4. **প্রথম তথ্য:** site খুলে Admin Login করে `acl-picnic-initial-import.xlsx`
    import করুন, preview দেখে Confirm করুন। তারপর Employee List-এ employee
    যোগ করে প্রতিটা পিকনিকে কে কে যাবে select করুন, আর share link-টা

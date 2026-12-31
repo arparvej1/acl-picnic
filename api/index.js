@@ -70,6 +70,7 @@ function str(v) { return v === undefined || v === null ? '' : String(v).trim(); 
 /* Normalize a picnic coming from the admin form (explicit values, may be empty). */
 function normalizePicnicForm(body) {
   return {
+    slug: logic.normalizeSlug(body.slug),
     association: str(body.association),
     event: str(body.event),
     date: logic.normalizeDate(body.date),
@@ -92,6 +93,7 @@ function validatePicnic(p) {
    preserve existing values; CLEAR passes through untouched. */
 function normalizePicnicImportRow(row) {
   const out = { code: cleanCode(row.code, 'Picnic Code') };
+  out.slug = str(row.slug).toUpperCase() === 'CLEAR' ? 'CLEAR' : logic.normalizeSlug(row.slug);
   const textFields = ['association', 'event', 'venue', 'address', 'chiefGuest', 'posterLink', 'note'];
   textFields.forEach((f) => { out[f] = str(row[f]); });
   out.date = str(row.date).toUpperCase() === 'CLEAR' ? 'CLEAR' : logic.normalizeDate(row.date);
@@ -111,6 +113,49 @@ function normalizeEmployeeImportRow(row) {
   };
 }
 
+
+/* --- SEO slug helpers --- */
+async function allPicnics(database) {
+  return database.collection('picnics').find({}, { projection: { _id: 0 } }).toArray();
+}
+/* Picnics saved before slugs existed (or with a duplicate) get a unique
+   auto slug persisted, so every picnic always has its /picnic/<slug> URL. */
+async function ensureSlugs(database, picnics) {
+  const taken = new Set();
+  const fixes = [];
+  picnics.forEach((p) => {
+    if (logic.isValidSlug(p.slug) && !taken.has(p.slug)) { taken.add(p.slug); return; }
+    const slug = logic.uniqueSlug(logic.autoSlugBase(p.code, p.date), taken);
+    taken.add(slug);
+    p.slug = slug;
+    fixes.push(database.collection('picnics').updateOne(
+      { code: p.code }, { $set: { slug, updatedAt: new Date() } }));
+  });
+  if (fixes.length) await Promise.all(fixes);
+  return picnics;
+}
+function slugTakenError(slug, code) {
+  const err = new Error('এই SEO URL (Slug) "' + slug + '" আগেই আরেকটা পিকনিক' +
+    (code ? ' (' + code + ')' : '') + ' ব্যবহার করছে। অন্য Slug দিন।');
+  err.statusCode = 409;
+  return err;
+}
+/* Resolve a desired slug: explicit duplicate = error; blank = auto unique. */
+function resolveSlug(desired, code, date, takenByCode) {
+  const taken = new Set(Object.keys(takenByCode).filter((sl) => takenByCode[sl] !== code));
+  if (desired) {
+    if (taken.has(desired)) throw slugTakenError(desired, takenByCode[desired]);
+    return desired;
+  }
+  return logic.uniqueSlug(logic.autoSlugBase(code, date), taken);
+}
+async function slugMap(database) {
+  const all = await ensureSlugs(database, await allPicnics(database));
+  const map = {};
+  all.forEach((p) => { map[p.slug] = p.code; });
+  return map;
+}
+
 async function listData(database) {
   const [picnics, employees] = await Promise.all([
     database.collection('picnics').find({}, { projection: { _id: 0 } }).toArray(),
@@ -118,6 +163,7 @@ async function listData(database) {
   ]);
   const byCode = {};
   employees.forEach((e) => { byCode[e.code] = e; });
+  await ensureSlugs(database, picnics);
   picnics.forEach((p) => {
     p.attendees = (p.attendeeCodes || []).map((c) => byCode[c]).filter(Boolean);
   });
@@ -149,10 +195,17 @@ module.exports = async (req, res) => {
     if (parts[0] === 'login' && method === 'POST') {
       const body = await readBody(req);
       if (!process.env.ADMIN_PASSWORD) return fail(res, 500, 'ADMIN_PASSWORD সেট করা হয়নি। Vercel-এর Environment Variables-এ যোগ করুন।');
+      const realUser = process.env.ADMIN_USERNAME || 'admin';
+      const givenUser = Buffer.from(str(body.username));
+      const expectedUser = Buffer.from(realUser);
       const given = Buffer.from(str(body.password));
       const real = Buffer.from(process.env.ADMIN_PASSWORD);
-      if (given.length !== real.length || !crypto.timingSafeEqual(given, real)) {
-        return fail(res, 401, 'Password ভুল হয়েছে।');
+      const userOk = givenUser.length === expectedUser.length &&
+        crypto.timingSafeEqual(givenUser, expectedUser);
+      const passOk = given.length === real.length &&
+        crypto.timingSafeEqual(given, real);
+      if (!userOk || !passOk) {
+        return fail(res, 401, 'Username বা password ভুল হয়েছে। আবার চেষ্টা করুন।');
       }
       res.setHeader('Set-Cookie', makeCookie(req));
       return send(res, 200, { ok: true, admin: true });
@@ -180,18 +233,20 @@ module.exports = async (req, res) => {
       const doc = Object.assign({ code }, normalizePicnicForm(body),
         { createdAt: new Date(), updatedAt: new Date() });
       validatePicnic(doc);
+      doc.slug = resolveSlug(doc.slug, code, doc.date, await slugMap(database));
       await database.collection('picnics').insertOne(doc);
-      return send(res, 200, { ok: true, code });
+      return send(res, 200, { ok: true, code, slug: doc.slug });
     }
     if (parts[0] === 'picnics' && method === 'PUT' && parts.length === 2) {
       const code = cleanCode(decodeURIComponent(parts[1]), 'Picnic Code');
       const body = await readBody(req);
       const doc = normalizePicnicForm(body);
       validatePicnic(doc);
+      doc.slug = resolveSlug(doc.slug, code, doc.date, await slugMap(database));
       const r = await database.collection('picnics').updateOne(
         { code }, { $set: Object.assign(doc, { updatedAt: new Date() }) });
       if (!r.matchedCount) return fail(res, 404, 'এই পিকনিকটা পাওয়া যায়নি।');
-      return send(res, 200, { ok: true, code });
+      return send(res, 200, { ok: true, code, slug: doc.slug });
     }
     if (parts[0] === 'picnics' && method === 'DELETE' && parts.length === 2) {
       const code = cleanCode(decodeURIComponent(parts[1]), 'Picnic Code');
@@ -236,6 +291,25 @@ module.exports = async (req, res) => {
       const employeeRows = Array.isArray(body.employees) ? body.employees : [];
       let picnicsNew = 0, picnicsUpdated = 0, employeesNew = 0, employeesUpdated = 0;
 
+      // Pre-validate all picnic rows (incl. slug uniqueness) before
+      // applying anything, so a duplicate slug imports nothing.
+      const preparedPicnics = [];
+      {
+        const takenByCode = await slugMap(database);
+        for (const raw of picnicRows) {
+          const row = normalizePicnicImportRow(raw);
+          const existing = await database.collection('picnics').findOne({ code: row.code });
+          const merged = logic.mergeFields(existing, row, logic.PICNIC_FIELDS);
+          validatePicnic(merged);
+          merged.slug = resolveSlug(merged.slug, row.code, merged.date, takenByCode);
+          // This row now owns its slug; free its previous slug if changed.
+          Object.keys(takenByCode).forEach((sl) => {
+            if (takenByCode[sl] === row.code && sl !== merged.slug) delete takenByCode[sl];
+          });
+          takenByCode[merged.slug] = row.code;
+          preparedPicnics.push({ row, existing, merged });
+        }
+      }
       for (const raw of employeeRows) {
         const row = normalizeEmployeeImportRow(raw);
         const existing = await database.collection('employees').findOne({ code: row.code });
@@ -247,11 +321,10 @@ module.exports = async (req, res) => {
         }, { upsert: true });
         if (existing) employeesUpdated++; else employeesNew++;
       }
-      for (const raw of picnicRows) {
-        const row = normalizePicnicImportRow(raw);
-        const existing = await database.collection('picnics').findOne({ code: row.code });
-        const merged = logic.mergeFields(existing, row, logic.PICNIC_FIELDS);
-        validatePicnic(merged);
+      for (const prep of preparedPicnics) {
+        const row = prep.row;
+        const existing = prep.existing;
+        const merged = prep.merged;
         await database.collection('picnics').updateOne({ code: row.code }, {
           $set: Object.assign(merged, { updatedAt: new Date() }),
           $setOnInsert: { code: row.code, createdAt: new Date() }
@@ -283,6 +356,6 @@ module.exports = async (req, res) => {
 
     return fail(res, 404, 'এই ঠিকানায় কিছু পাওয়া যায়নি।');
   } catch (err) {
-    return fail(res, 400, err && err.message ? err.message : 'কিছু একটা ভুল হয়েছে। আবার চেষ্টা করুন।');
+    return fail(res, (err && err.statusCode) || 400, err && err.message ? err.message : 'কিছু একটা ভুল হয়েছে। আবার চেষ্টা করুন।');
   }
 };

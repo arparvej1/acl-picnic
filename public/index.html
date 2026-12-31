@@ -3,7 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ACL Picnic — বনভোজন তালিকা</title>
+<title>ACL Picnic — বনভোজন ও মিলন মেলার তালিকা</title>
+<meta name="description" content="ACL Electrical-এর সব বনভোজন ও মিলন মেলার তালিকা: তারিখ, স্থান, পোস্টার আর কে কে যাবে। প্রতিটা পিকনিকের আলাদা SEO link আছে।">
+<link rel="canonical" href="https://acl-picnic.vercel.app/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ACL Picnic">
+<meta property="og:title" content="ACL Picnic — বনভোজন ও মিলন মেলার তালিকা">
+<meta property="og:description" content="সব বনভোজন ও মিলন মেলার তারিখ, স্থান, পোস্টার আর কে কে যাবে — এক জায়গায়।">
+<meta property="og:url" content="https://acl-picnic.vercel.app/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="ACL Picnic — বনভোজন ও মিলন মেলার তালিকা">
+<meta name="twitter:description" content="সব বনভোজন ও মিলন মেলার তারিখ, স্থান, পোস্টার আর কে কে যাবে — এক জায়গায়।">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -15,16 +25,28 @@
     </div>
     <div class="top-actions">
       <button id="btnPdf" class="btn" type="button">🖨️ PDF</button>
-      <button id="btnAdmin" class="btn btn-primary" type="button">Admin Login</button>
+      <a id="btnDashboard" class="btn btn-primary hidden" href="/dashboard">Dashboard</a>
       <button id="btnLogout" class="btn hidden" type="button">Logout</button>
     </div>
   </div>
 </header>
 
 <main class="wrap" id="appMain">
+  <section id="loginSection" class="login-card hidden">
+    <h2>🔐 Admin Login</h2>
+    <p class="hint">Dashboard-এ ঢুকতে username আর password দিন।</p>
+    <div class="field"><label for="loginUsername">Username</label>
+      <input type="text" id="loginUsername" autocomplete="username" placeholder="admin"></div>
+    <div class="field"><label for="loginPassword">Password</label>
+      <input type="password" id="loginPassword" autocomplete="current-password"></div>
+    <p class="login-error hidden" id="loginError"></p>
+    <button id="btnLogin" class="btn btn-primary btn-block" type="button">Login করুন</button>
+    <p class="hint"><a href="/">← পিকনিকের তালিকায় ফিরুন</a></p>
+  </section>
+
   <section id="adminPanel" class="admin-panel hidden">
     <div class="admin-head">
-      <h2>Admin Panel</h2>
+      <h2>Dashboard</h2>
       <div class="tabs">
         <button class="tab active" data-tab="picnics" type="button">পিকনিক</button>
         <button class="tab" data-tab="employees" type="button">Employee List</button>
@@ -58,10 +80,12 @@
         <input id="importFile" type="file" accept=".xlsx,.xls,.csv" class="hidden">
       </div>
       <p class="hint">Reminders লেখার নিয়ম: <code>2d 09:00, 0d 07:00</code> মানে দুই দিন আগে সকাল ৯টা আর পিকনিকের দিন সকাল ৭টা।
-      Attendee Codes-এ employee-দের Code কমা দিয়ে লিখুন, যেমন <code>EMP-001, EMP-002</code>।</p>
+      Attendee Codes-এ employee-দের Code কমা দিয়ে লিখুন, যেমন <code>EMP-001, EMP-002</code>।
+      <b>Slug</b> হলো পিকনিকের আলাদা SEO URL-এর শেষ অংশ (<code>/picnic/&lt;slug&gt;</code>); blank রাখলে নতুন পিকনিকে নিজে থেকে বসবে।</p>
     </div>
   </section>
 
+  <div id="publicSection">
   <section class="public-head">
     <h2>সব পিকনিক</h2>
     <input id="searchBox" type="search" placeholder="খুঁজুন: সমিতি, জায়গা, নাম…">
@@ -69,7 +93,12 @@
   <div id="loading" class="hint">তালিকা লোড হচ্ছে…</div>
   <div id="cardGrid" class="card-grid"></div>
   <p id="emptyMsg" class="hint hidden">কোনো পিকনিক পাওয়া যায়নি।</p>
+  </div>
 </main>
+
+<footer class="wrap site-footer">
+  <a id="footerAdminLink" href="/login">Admin Login</a>
+</footer>
 
 <div id="printArea" class="print-only"></div>
 <div id="modalRoot"></div>

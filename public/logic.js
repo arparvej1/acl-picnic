@@ -5,7 +5,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var PICNIC_FIELDS = ['association', 'event', 'date', 'time', 'venue', 'address',
+  var PICNIC_FIELDS = ['slug', 'association', 'event', 'date', 'time', 'venue', 'address',
     'chiefGuest', 'posterLink', 'attendeeCodes', 'reminders', 'note'];
   var EMPLOYEE_FIELDS = ['name', 'mobile', 'designation'];
   var ARRAY_FIELDS = { attendeeCodes: true, reminders: true };
@@ -16,6 +16,43 @@
 
   /* "2d 09:00, 0d 07:00" -> [{daysBefore:2,time:'09:00'},{daysBefore:0,time:'07:00'}]
      Blank -> []. Invalid part -> throws Error with Bengali message. */
+
+  /* SEO slug: lowercase a-z, 0-9 and hyphens only, e.g.
+     narayanganj-electric-annual-picnic-2027 . Blank stays blank here;
+     the server auto-generates one on create/import when blank. */
+  var SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  function isValidSlug(v) { return typeof v === 'string' && SLUG_RE.test(v); }
+  function normalizeSlug(input) {
+    if (isBlank(input)) return '';
+    var s = String(input).trim().toLowerCase();
+    if (!SLUG_RE.test(s)) {
+      throw new Error('SEO URL (Slug) ঠিক নেই: "' + String(input).trim() + '"। শুধু ছোট ইংরেজি অক্ষর, সংখ্যা আর মাঝখানে - ব্যবহার করুন। উদাহরণ: gazipur-electric-bonbhojon-2027');
+    }
+    return s;
+  }
+  /* Romanized hint (e.g. from a poster filename) -> slug-safe text, or ''. */
+  function slugifyHint(hint) {
+    return String(hint || '').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+  /* Auto slug base from code + date (names are Bengali, so no transliteration
+     guesswork): PIC-001 + 2027-01-01 -> pic-001-2027-01-01 ; a romanized
+     hint, when given, is used instead of the code. */
+  function autoSlugBase(code, date, hint) {
+    var h = slugifyHint(hint);
+    if (h) return h;
+    var c = slugifyHint(code) || 'picnic';
+    return date ? c + '-' + date : c;
+  }
+  /* Make base unique against a Set/array of taken slugs: -2, -3, ... */
+  function uniqueSlug(base, taken) {
+    var set = taken instanceof Set ? taken : new Set(taken || []);
+    if (!set.has(base)) return base;
+    var n = 2;
+    while (set.has(base + '-' + n)) n++;
+    return base + '-' + n;
+  }
+
   function parseReminders(input) {
     if (Array.isArray(input)) {
       return input.map(function (r) {
@@ -158,6 +195,11 @@
     normalizeTime: normalizeTime,
     mergeFields: mergeFields,
     changedFields: changedFields,
-    findDuplicate: findDuplicate
+    findDuplicate: findDuplicate,
+    isValidSlug: isValidSlug,
+    normalizeSlug: normalizeSlug,
+    slugifyHint: slugifyHint,
+    autoSlugBase: autoSlugBase,
+    uniqueSlug: uniqueSlug
   };
 });

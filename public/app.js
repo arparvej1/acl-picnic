@@ -6,8 +6,9 @@ const BN_DAYS = ['রবিবার', 'সোমবার', 'মঙ্গলব
 const BN_MONTHS = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই',
   'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'];
 const BN_DIGITS = '০১২৩৪৫৬৭৮৯';
+const ROUTE = window.location.pathname.replace(/\/+$/, '') || '/';
 const FIELD_LABELS = {
-  association: 'সমিতি', event: 'অনুষ্ঠান', date: 'তারিখ', time: 'সময়', venue: 'স্থান',
+  slug: 'SEO URL (Slug)', association: 'সমিতি', event: 'অনুষ্ঠান', date: 'তারিখ', time: 'সময়', venue: 'স্থান',
   address: 'ঠিকানা', chiefGuest: 'প্রধান অতিথি', posterLink: 'পোস্টার Link',
   attendeeCodes: 'কে কে যাবে', reminders: 'Reminder', note: 'Note',
   name: 'নাম', mobile: 'মোবাইল', designation: 'পদবী'
@@ -48,6 +49,25 @@ async function api(path, options) {
   }
   return data;
 }
+function picnicUrl(p) { return p && p.slug ? '/picnic/' + p.slug : ''; }
+async function sharePicnicLink(p) {
+  const url = window.location.origin + picnicUrl(p);
+  const title = [p.association, p.event].filter(Boolean).join(' — ');
+  if (navigator.share) {
+    try { await navigator.share({ title, url }); } catch (e) { /* user cancelled */ }
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('✅ Link copy হয়েছে: ' + url);
+  } catch (e) {
+    const t = document.createElement('textarea');
+    t.value = url; document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); toast('✅ Link copy হয়েছে: ' + url); }
+    catch (err) { toast(url); }
+    document.body.removeChild(t);
+  }
+}
 function employeeByCode(code) { return state.employees.find((e) => e.code === code); }
 function sortDated(list) {
   return list.slice().sort((a, b) => {
@@ -59,7 +79,7 @@ function sortDated(list) {
 }
 function matchesSearch(p) {
   if (!state.search) return true;
-  const hay = [p.code, p.association, p.event, p.venue, p.address, p.chiefGuest, p.note,
+  const hay = [p.code, p.slug, p.association, p.event, p.venue, p.address, p.chiefGuest, p.note,
     (p.attendees || []).map((a) => a.name + ' ' + a.mobile + ' ' + a.designation).join(' ')
   ].join(' ').toLowerCase();
   return hay.includes(state.search.toLowerCase());
@@ -79,18 +99,31 @@ function renderCards() {
           (a.mobile ? ' · <a href="tel:' + esc(a.mobile) + '">' + esc(bnNum(a.mobile)) + '</a>' : '') +
           '</li>').join('') + '</ul></div>'
       : '';
+    const url = picnicUrl(p);
     return '<article class="card">' +
-      (p.posterLink ? '<img class="poster" src="' + esc(p.posterLink) + '" alt="পোস্টার" loading="lazy">' : '') +
+      (p.posterLink
+        ? (url ? '<a class="poster-link" href="' + esc(url) + '">' : '') +
+          '<img class="poster" src="' + esc(p.posterLink) + '" alt="পোস্টার" loading="lazy">' +
+          (url ? '</a>' : '')
+        : '') +
       '<div class="card-body">' +
       '<div class="assoc">' + esc(p.association) + '</div>' +
-      '<h3>' + esc(p.event || 'বনভোজন') + '</h3>' +
+      '<h3>' + (url ? '<a href="' + esc(url) + '">' : '') + esc(p.event || 'বনভোজন') +
+      (url ? '</a>' : '') + '</h3>' +
       '<div>' + dateBadge + (p.time ? ' <span class="badge badge-date">🕗 ' + esc(formatTimeBn(p.time)) + '</span>' : '') + '</div>' +
       (p.venue ? '<div class="meta"><b>স্থান:</b> ' + esc(p.venue) + (p.address ? ', ' + esc(p.address) : '') + '</div>' : '') +
       (p.chiefGuest ? '<div class="meta"><b>প্রধান অতিথি:</b> ' + esc(p.chiefGuest) + '</div>' : '') +
       attendees +
       (p.note ? '<div class="note">' + esc(p.note) + '</div>' : '') +
+      (url ? '<div class="card-actions"><a class="detail-link" href="' + esc(url) +
+        '">বিস্তারিত দেখুন →</a>' +
+        '<button class="btn btn-small" data-share-picnic="' + esc(p.code) +
+        '" type="button">🔗 Link Copy</button></div>' : '') +
       '</div></article>';
   }).join('');
+  document.querySelectorAll('[data-share-picnic]').forEach((b) =>
+    b.addEventListener('click', () =>
+      sharePicnicLink(state.picnics.find((x) => x.code === b.dataset.sharePicnic))));
 }
 
 function renderAdminPicnics() {
@@ -102,6 +135,8 @@ function renderAdminPicnics() {
     (p.date ? esc(formatDateBn(p.date)) : '<span class="badge badge-need">তারিখ দিতে হবে</span>') +
     (p.venue ? ' · ' + esc(p.venue) : '') +
     ' · যাবে: ' + bnNum((p.attendeeCodes || []).length) + ' জন' +
+    (p.slug ? '</div><div class="sub slug-url">🔗 <a href="/picnic/' + esc(p.slug) +
+      '" target="_blank" rel="noopener">/picnic/' + esc(p.slug) + '</a>' : '') +
     ((p.reminders || []).length ? ' · Reminder: ' + esc(L.formatReminders(p.reminders)) : '') +
     '</div></div>' +
     '<div class="row-actions">' +
@@ -135,11 +170,22 @@ function renderAdminEmployees() {
 }
 
 function renderAll() {
-  $('btnAdmin').classList.toggle('hidden', state.admin);
+  const onLogin = ROUTE === '/login';
+  const onDashboard = ROUTE === '/dashboard';
+  $('btnDashboard').classList.toggle('hidden', !(state.admin && !onDashboard));
   $('btnLogout').classList.toggle('hidden', !state.admin);
-  $('adminPanel').classList.toggle('hidden', !state.admin);
+  $('btnPdf').classList.toggle('hidden', onLogin);
+  $('loginSection').classList.toggle('hidden', !(onLogin && !state.admin));
+  $('adminPanel').classList.toggle('hidden', !(onDashboard && state.admin));
+  $('publicSection').classList.toggle('hidden', onLogin || onDashboard);
+  const foot = $('footerAdminLink');
+  foot.textContent = state.admin ? 'Dashboard' : 'Admin Login';
+  foot.href = state.admin ? '/dashboard' : '/login';
+  document.title = onLogin ? 'Admin Login — ACL Picnic'
+    : onDashboard ? 'Dashboard — ACL Picnic'
+    : 'ACL Picnic — বনভোজন ও মিলন মেলার তালিকা';
   renderCards();
-  if (state.admin) { renderAdminPicnics(); renderAdminEmployees(); }
+  if (state.admin && onDashboard) { renderAdminPicnics(); renderAdminEmployees(); }
 }
 
 async function loadData() {
@@ -148,6 +194,14 @@ async function loadData() {
     state.picnics = data.picnics || [];
     state.employees = data.employees || [];
     state.admin = !!data.admin;
+    if (ROUTE === '/dashboard' && !state.admin) {
+      window.location.replace('/login');
+      return;
+    }
+    if (ROUTE === '/login' && state.admin) {
+      window.location.replace('/dashboard');
+      return;
+    }
     $('loading').classList.add('hidden');
     renderAll();
   } catch (err) {
@@ -158,12 +212,18 @@ async function loadData() {
 
 /* ---------- Modal helpers (custom, no browser confirm/alert) ---------- */
 function openModal(html) {
-  $('modalRoot').innerHTML = '<div class="modal-backdrop"><div class="modal">' + html + '</div></div>';
-  $('modalRoot').querySelector('.modal-backdrop').addEventListener('click', (e) => {
-    if (e.target.classList.contains('modal-backdrop')) closeModal();
+  // Modals stack, so a confirm dialog can open over a form without losing it.
+  $('modalRoot').insertAdjacentHTML('beforeend',
+    '<div class="modal-backdrop"><div class="modal">' + html + '</div></div>');
+  const backdrop = $('modalRoot').lastElementChild;
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
   });
 }
-function closeModal() { $('modalRoot').innerHTML = ''; }
+function closeModal() {
+  const root = $('modalRoot');
+  if (root.lastElementChild) root.removeChild(root.lastElementChild);
+}
 function confirmModal(message, confirmLabel) {
   return new Promise((resolve) => {
     openModal('<h3>নিশ্চিত করুন</h3><p>' + esc(message) + '</p>' +
@@ -175,23 +235,22 @@ function confirmModal(message, confirmLabel) {
   });
 }
 
-function openLogin() {
-  openModal('<h3>Admin Login</h3>' +
-    '<div class="field"><label>Password</label><input type="password" id="loginPass" autocomplete="current-password"></div>' +
-    '<div class="modal-actions"><button class="btn" id="loginCancel" type="button">বাতিল</button>' +
-    '<button class="btn btn-primary" id="loginGo" type="button">Login</button></div>');
-  $('loginCancel').addEventListener('click', closeModal);
-  const go = async () => {
-    try {
-      await api('/api/login', { method: 'POST', body: JSON.stringify({ password: $('loginPass').value }) });
-      closeModal();
-      toast('Admin login হয়েছে।');
-      await loadData();
-    } catch (err) { toast(err.message, true); }
-  };
-  $('loginGo').addEventListener('click', go);
-  $('loginPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-  $('loginPass').focus();
+async function doLogin() {
+  const errBox = $('loginError');
+  errBox.classList.add('hidden');
+  try {
+    await api('/api/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: $('loginUsername').value.trim(),
+        password: $('loginPassword').value
+      })
+    });
+    window.location.replace('/dashboard');
+  } catch (err) {
+    errBox.textContent = err.message;
+    errBox.classList.remove('hidden');
+  }
 }
 
 /* ---------- Picnic form ---------- */
@@ -204,7 +263,7 @@ function reminderRowHtml(r) {
 }
 function openPicnicForm(p) {
   const isNew = !p;
-  p = p || { code: '', association: '', event: '', date: '', time: '', venue: '', address: '',
+  p = p || { code: '', slug: '', association: '', event: '', date: '', time: '', venue: '', address: '',
     chiefGuest: '', posterLink: '', attendeeCodes: [],
     reminders: [{ daysBefore: 2, time: '09:00' }, { daysBefore: 0, time: '07:00' }], note: '' };
   const selected = new Set(p.attendeeCodes || []);
@@ -222,6 +281,9 @@ function openPicnicForm(p) {
   openModal('<h3>' + (isNew ? 'নতুন পিকনিক যোগ করুন' : 'পিকনিক Edit করুন (' + esc(p.code) + ')') + '</h3>' +
     (isNew ? '<div class="field"><label>Code (খালি রাখলে নিজে থেকে বসবে, যেমন PIC-009)</label>' +
       '<input type="text" id="fCode" value=""></div>' : '') +
+    '<div class="field"><label>SEO URL (Slug) — আলাদা link-এর শেষ অংশ, খালি রাখলে নিজে থেকে বসবে</label>' +
+    '<input type="text" id="fSlug" value="' + esc(p.slug || '') + '" placeholder="যেমন: gazipur-electric-bonbhojon-2027">' +
+    '<div class="slug-preview" id="slugPreview"></div></div>' +
     '<div class="field"><label>সমিতির নাম</label><input type="text" id="fAssociation" value="' + esc(p.association) + '"></div>' +
     '<div class="field"><label>অনুষ্ঠানের নাম</label><input type="text" id="fEvent" value="' + esc(p.event) + '"></div>' +
     '<div class="two-col">' +
@@ -243,6 +305,14 @@ function openPicnicForm(p) {
     '<button class="btn btn-primary" id="fSave" type="button">Save করুন</button></div>');
 
   $('fCancel').addEventListener('click', closeModal);
+  const slugPreview = () => {
+    const v = $('fSlug').value.trim().toLowerCase();
+    $('slugPreview').textContent = v
+      ? 'Link হবে: ' + window.location.origin + '/picnic/' + v
+      : 'খালি রাখলে Code আর তারিখ দিয়ে নিজে থেকে Slug বসবে।';
+  };
+  $('fSlug').addEventListener('input', slugPreview);
+  slugPreview();
   $('btnAddReminder').addEventListener('click', () => {
     $('remRows').insertAdjacentHTML('beforeend', reminderRowHtml({ daysBefore: 2, time: '09:00' }));
     bindReminderDeletes();
@@ -284,6 +354,7 @@ function openPicnicForm(p) {
       time: row.querySelector('.rem-time').value
     }));
     const body = {
+      slug: $('fSlug').value.trim(),
       association: $('fAssociation').value, event: $('fEvent').value,
       date: $('fDate').value, time: $('fTime').value,
       venue: $('fVenue').value, address: $('fAddress').value,
@@ -292,6 +363,12 @@ function openPicnicForm(p) {
       reminders, note: $('fNote').value
     };
     try {
+      if (!isNew && p.slug && body.slug.toLowerCase() !== p.slug) {
+        const ok = await confirmModal(
+          'SEO URL বদলালে আগের link (' + window.location.origin + '/picnic/' + p.slug +
+          ') আর কাজ করবে না। তবু বদলাবেন?', 'হ্যাঁ, বদলান');
+        if (!ok) return;
+      }
       if (isNew) {
         body.code = $('fCode').value.trim();
         await api('/api/picnics', { method: 'POST', body: JSON.stringify(body) });
@@ -359,14 +436,14 @@ async function deleteEmployee(code) {
 }
 
 /* ---------- Excel export / import ---------- */
-const PICNIC_COLUMNS = ['Code', 'Association', 'Event', 'Date', 'Time', 'Venue', 'Address',
+const PICNIC_COLUMNS = ['Code', 'Slug', 'Association', 'Event', 'Date', 'Time', 'Venue', 'Address',
   'Chief Guest', 'Poster Link', 'Attendee Codes', 'Reminders', 'Note'];
 const EMPLOYEE_COLUMNS = ['Code', 'Name', 'Mobile', 'Designation'];
 
 function exportExcel() {
   if (typeof XLSX === 'undefined') { toast('Excel library লোড হয়নি। Internet আছে কিনা দেখুন।', true); return; }
   const picnicRows = sortDated(state.picnics).map((p) => ({
-    'Code': p.code, 'Association': p.association || '', 'Event': p.event || '',
+    'Code': p.code, 'Slug': p.slug || '', 'Association': p.association || '', 'Event': p.event || '',
     'Date': p.date || '', 'Time': p.time || '', 'Venue': p.venue || '',
     'Address': p.address || '', 'Chief Guest': p.chiefGuest || '',
     'Poster Link': p.posterLink || '',
@@ -394,6 +471,7 @@ function picnicRowFromExcel(r) {
   const rawTime = r['Time'];
   return {
     code: cellText(r['Code']),
+    slug: cellText(r['Slug']).toUpperCase() === 'CLEAR' ? 'CLEAR' : L.normalizeSlug(r['Slug']),
     association: cellText(r['Association']),
     event: cellText(r['Event']),
     date: cellText(rawDate).toUpperCase() === 'CLEAR' ? 'CLEAR' : L.normalizeDate(rawDate),
@@ -453,6 +531,7 @@ async function handleImportFile(file) {
 
 function showImportPreview(picnicRows, employeeRows) {
   const warnings = [];
+  const slugErrors = [];
   const rowsHtml = [];
 
   employeeRows.forEach((row) => {
@@ -466,9 +545,26 @@ function showImportPreview(picnicRows, employeeRows) {
         : 'কোনো বদল নেই') + '</td></tr>');
   });
 
+  // Slug ownership map for duplicate detection + auto-slug prediction.
+  const slugOwner = {};
+  state.picnics.forEach((p) => { if (p.slug) slugOwner[p.slug] = p.code; });
   picnicRows.forEach((row) => {
     const existing = state.picnics.find((p) => p.code === row.code);
     const merged = L.mergeFields(existing, row, L.PICNIC_FIELDS);
+    if (merged.slug && slugOwner[merged.slug] && slugOwner[merged.slug] !== row.code) {
+      slugErrors.push('❌ ' + row.code + ': এই SEO URL (Slug) "' + merged.slug +
+        '" আগেই আরেকটা পিকনিক (' + slugOwner[merged.slug] + ') ব্যবহার করছে। Excel-এ অন্য Slug দিন।');
+    } else {
+      if (!merged.slug) {
+        const taken = new Set(Object.keys(slugOwner)
+          .filter((sl) => slugOwner[sl] !== row.code));
+        merged.slug = L.uniqueSlug(L.autoSlugBase(row.code, merged.date), taken);
+      }
+      Object.keys(slugOwner).forEach((sl) => {
+        if (slugOwner[sl] === row.code && sl !== merged.slug) delete slugOwner[sl];
+      });
+      slugOwner[merged.slug] = row.code;
+    }
     const changed = L.changedFields(existing, merged, L.PICNIC_FIELDS);
     const dup = L.findDuplicate(state.picnics.concat(
       picnicRows.filter((r) => r.code !== row.code).map((r) => {
@@ -487,11 +583,13 @@ function showImportPreview(picnicRows, employeeRows) {
   openModal('<h3>Excel Import Preview</h3>' +
     '<p class="hint">Blank ঘর আগের তথ্য বদলাবে না। নিচে শুধু যা বদলাবে তাই দেখানো হচ্ছে।</p>' +
     warnings.map((w) => '<div class="warn">' + esc(w) + '</div>').join('') +
+    slugErrors.map((w) => '<div class="warn">' + esc(w) + '</div>').join('') +
     '<div style="overflow-x:auto"><table class="preview-table"><thead><tr>' +
     '<th>ধরন</th><th>Code</th><th>নতুন / Update</th><th>যা বদলাবে</th></tr></thead>' +
     '<tbody>' + rowsHtml.join('') + '</tbody></table></div>' +
     '<div class="modal-actions"><button class="btn" id="impCancel" type="button">বাতিল</button>' +
-    '<button class="btn btn-primary" id="impGo" type="button">Confirm Import</button></div>');
+    '<button class="btn btn-primary" id="impGo" type="button"' +
+    (slugErrors.length ? ' disabled' : '') + '>Confirm Import</button></div>');
   $('impCancel').addEventListener('click', closeModal);
   $('impGo').addEventListener('click', async () => {
     try {
@@ -524,16 +622,19 @@ function printPdf() {
           (a.mobile ? ' · ' + esc(bnNum(a.mobile)) : '') + '</li>').join('') + '</ul></div>'
         : '') +
       (p.note ? '<div><b>Note:</b> ' + esc(p.note) + '</div>' : '') +
+      (p.slug ? '<div><b>Link:</b> ' + esc(window.location.origin + '/picnic/' + p.slug) + '</div>' : '') +
       '</div>').join('');
   window.print();
 }
 
 /* ---------- Init ---------- */
-$('btnAdmin').addEventListener('click', openLogin);
+$('btnLogin').addEventListener('click', doLogin);
+['loginUsername', 'loginPassword'].forEach((id) => {
+  $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+});
 $('btnLogout').addEventListener('click', async () => {
   try { await api('/api/logout', { method: 'POST', body: '{}' }); } catch (e) { /* ignore */ }
-  toast('Logout হয়েছে।');
-  await loadData();
+  window.location.replace('/login');
 });
 $('btnPdf').addEventListener('click', printPdf);
 $('btnAddPicnic').addEventListener('click', () => openPicnicForm(null));

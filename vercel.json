@@ -1,1 +1,1 @@
-{"rewrites":[{"destination":"/api/index.js?path=:path*","source":"/api/:path*"}]}
+{"rewrites":[{"destination":"/api/picnic.js?slug=:slug","source":"/picnic/:slug"},{"destination":"/index.html","source":"/login"},{"destination":"/index.html","source":"/dashboard"},{"destination":"/api/index.js?path=:path*","source":"/api/:path*"}]}
