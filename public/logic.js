@@ -533,7 +533,15 @@
   }
   function isCronAuthorized(authHeader, secret){
     if(!secret) return false;
-    return String(authHeader||'')==='Bearer '+secret;
+    /* Vercel Cron sends "Bearer <CRON_SECRET>" exactly as stored, so
+       symbols or inner spaces in the secret still match. Only outer
+       whitespace is normalized: a secret saved with a stray leading/
+       trailing space would otherwise never match, because header
+       values are trimmed in transit. The secret itself must still
+       match in full; nothing is weakened. */
+    var given=String(authHeader||'').trim();
+    return given===('Bearer '+secret).trim() ||
+      given==='Bearer '+String(secret).trim();
   }
   /* Telegram setWebhook secret_token rules: 1-256 chars, only
      A-Z a-z 0-9 _ - (no space or other symbols). Same safe charset

@@ -1235,7 +1235,7 @@ async function loadTelegramStatus() {
         ? '<div>⚠️ Dashboard-এ বসানো token পড়া যাচ্ছে না, তাই Vercel env-এর token চলছে। নিচের ঘরে token আবার paste করুন।</div>' : '') +
       row('CRON_SECRET', d.cronSecretSet) +
       (d.cronSecretSet && d.cronSecretValid === false
-        ? '<div>⚠️ CRON_SECRET-এ space বা অন্য চিহ্ন আছে। শুধু ইংরেজি অক্ষর, সংখ্যা, - আর _ ব্যবহার করুন, Vercel-এ বদলে redeploy করুন।</div>' : '') +
+        ? '<div>ℹ️ CRON_SECRET-এ space বা অন্য চিহ্ন আছে — reminder cron তবু চলবে (Vercel secret-টা হুবহু পাঠায়)। পরে সুযোগ হলে শুধু ইংরেজি অক্ষর, সংখ্যা, - আর _ দিয়ে বদলে নেওয়া ভালো।</div>' : '') +
       row('TELEGRAM_WEBHOOK_SECRET', d.webhookSecretSet) +
       (d.webhookSecretSet && d.webhookSecretValid === false
         ? '<div>⚠️ TELEGRAM_WEBHOOK_SECRET-এ ভুল চিহ্ন আছে। Secret-এ শুধু ইংরেজি অক্ষর, সংখ্যা, - আর _ ব্যবহার করা যাবে, space বা অন্য চিহ্ন নয়। Vercel-এ secret বদলে redeploy করে আবার চেষ্টা করুন।</div>' : '') +

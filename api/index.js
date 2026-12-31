@@ -456,16 +456,39 @@ function telegramMissing(cfg) {
   if (!cfg.cronSecret) missing.push('CRON_SECRET');
   return missing;
 }
+/* Telegram chat ids are integers; stored ids are strings in Mongo.
+   Send the numeric form when the value is a safe integer (private
+   chats and groups alike), keep anything else untouched. */
+function telegramChatIdValue(value) {
+  const s = String(value == null ? '' : value).trim();
+  if (/^-?\d+$/.test(s)) {
+    const n = Number(s);
+    if (Number.isSafeInteger(n)) return n;
+  }
+  return value;
+}
 async function telegramCall(cfg, method, payload) {
+  const body = Object.assign({}, payload || {});
+  if ('chat_id' in body) body.chat_id = telegramChatIdValue(body.chat_id);
+  if ('from_chat_id' in body) body.from_chat_id = telegramChatIdValue(body.from_chat_id);
   const resp = await fetch('https://api.telegram.org/bot' + cfg.token + '/' + method, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload || {})
+    body: JSON.stringify(body)
   });
   const data = await resp.json().catch(() => null);
   if (!resp.ok || !data || data.ok !== true) {
     const desc = (data && data.description) || ('HTTP ' + resp.status);
-    const tgErr = (msg) => { const e = new Error(msg); e.telegramStatus = resp.status; return e; };
+    const tgErr = (msg) => {
+      const e = new Error(msg);
+      e.telegramStatus = resp.status;
+      /* Raw Telegram description, safe to surface/log: it never
+         contains the bot token. Callers show this instead of
+         guessing (e.g. "user blocked the bot"). */
+      e.telegramDescription = desc;
+      e.telegramMethod = method;
+      return e;
+    };
     if (/secret token contains illegal characters/i.test(desc)) {
       throw tgErr('TELEGRAM_WEBHOOK_SECRET-এ ভুল চিহ্ন আছে। ' +
         'Secret-এ শুধু ইংরেজি অক্ষর, সংখ্যা, - আর _ ব্যবহার করা যাবে, ' +
@@ -707,19 +730,87 @@ async function handleInboxMessage(database, cfg, req, msg, chat, subscriber, tex
   }
   return { alerted };
 }
+/* Current chat ids for the same person, for retrying a failed inbox
+   reply: the id on the original message may be stale (user changed
+   Telegram / re-connected), while the employee/subscriber record
+   holds the current one. Order: original id first, then employee
+   record, then subscriber record (by employee code). */
+async function inboxReplyChatCandidates(database, chatId, original) {
+  const ids = [];
+  const add = (v) => {
+    const s = str(v);
+    if (s && !ids.includes(s)) ids.push(s);
+  };
+  add(chatId);
+  const employeeCode = str(original && original.employeeCode);
+  if (employeeCode) {
+    const employee = await database.collection('employees')
+      .findOne({ code: employeeCode }).catch(() => null);
+    if (employee) add(employee.telegramChatId);
+    const subscriber = await database.collection('subscribers')
+      .findOne({ employeeCode }).catch(() => null);
+    if (subscriber) add(subscriber.telegramChatId);
+  }
+  return ids;
+}
 /* Outgoing reply to a user (dashboard or admin's Telegram reply-to):
-   send via bot, then save in the thread. Throws if sending fails. */
-async function sendInboxReply(database, cfg, chatId, text, via) {
-  const sent = await sendTelegram(cfg, logic.escapeTelegramHtml(text), chatId);
-  const subscriber = await database.collection('subscribers')
-    .findOne({ telegramChatId: String(chatId) });
-  const sender = await inboxSenderInfo(database, chatId, subscriber);
-  await saveInboxMessage(database, {
-    telegramChatId: String(chatId), direction: 'out', type: 'text', text,
-    name: sender.name, username: sender.username, mobile: sender.mobile,
-    employeeCode: sender.employeeCode, employeeName: sender.employeeName,
-    telegramMessageId: sent && sent.message_id ? sent.message_id : null, via
-  });
+   send via bot, then save in the thread. Throws if sending fails,
+   with the real Telegram description on the error. Robustness:
+   - HTML parse error -> retry once as plain text (no parse_mode);
+   - send to the original chat id fails -> retry the person's
+     current chat id from employee/subscriber records, if different;
+   - a thread-save failure after a successful send is logged, not
+     reported as a failed reply (the user did receive it). */
+async function sendInboxReply(database, cfg, chatId, text, via, original) {
+  const candidates = await inboxReplyChatCandidates(database, chatId, original);
+  let sent = null;
+  let usedChatId = String(chatId);
+  let lastError = null;
+  for (const candidate of candidates) {
+    try {
+      sent = await sendTelegram(cfg, logic.escapeTelegramHtml(text), candidate);
+      usedChatId = candidate;
+      break;
+    } catch (e) {
+      lastError = e;
+      const desc = String(e.telegramDescription || e.message || '');
+      if (/parse|entit/i.test(desc)) {
+        try {
+          sent = await sendTelegram(cfg, text, candidate,
+            { parse_mode: undefined });
+          usedChatId = candidate;
+          break;
+        } catch (e2) { lastError = e2; }
+      }
+      console.error('inbox reply send failed', {
+        via, method: e.telegramMethod || 'sendMessage',
+        status: e.telegramStatus || null,
+        description: desc.slice(0, 300),
+        candidate: candidates.indexOf(candidate) + 1,
+        candidates: candidates.length
+      });
+    }
+  }
+  if (!sent) throw lastError || new Error('Reply পাঠানো যায়নি।');
+  try {
+    const subscriber = await database.collection('subscribers')
+      .findOne({ telegramChatId: usedChatId });
+    const sender = await inboxSenderInfo(database, usedChatId, subscriber);
+    await saveInboxMessage(database, {
+      telegramChatId: usedChatId, direction: 'out', type: 'text', text,
+      name: sender.name || str(original && original.name),
+      username: sender.username, mobile: sender.mobile,
+      employeeCode: sender.employeeCode ||
+        str(original && original.employeeCode),
+      employeeName: sender.employeeName ||
+        str(original && original.employeeName),
+      telegramMessageId: sent && sent.message_id ? sent.message_id : null, via
+    });
+  } catch (e) {
+    console.error('inbox reply sent but thread save failed', {
+      via, description: String(e && e.message || e).slice(0, 300)
+    });
+  }
   return sent;
 }
 async function inboxUnreadCount(database) {
@@ -957,17 +1048,26 @@ module.exports = async (req, res) => {
           await upsertSubscriber(database, msg, chat);
           try {
             await sendInboxReply(database, cfg, original.telegramChatId,
-              text.slice(0, 3500), 'admin-telegram');
+              text.slice(0, 3500), 'admin-telegram', original);
             await sendTelegram(cfg, '✅ Reply পাঠানো হয়েছে <b>' +
               logic.escapeTelegramHtml(original.name || 'user') +
               '</b>-এর কাছে।', String(chat.id)).catch(() => {});
             return send(res, 200, { ok: true, inboxReply: true,
               to: original.telegramChatId });
           } catch (e) {
-            await sendTelegram(cfg, '⚠️ Reply পাঠানো যায়নি। ' +
-              'User হয়তো bot block করেছেন। Dashboard Inbox থেকে ' +
-              'আবার চেষ্টা করুন।', String(chat.id)).catch(() => {});
-            return send(res, 200, { ok: true, inboxReply: false });
+            /* Show Telegram's real reason instead of guessing
+               "blocked"; the description never contains the token. */
+            const reason = String(e.telegramDescription || e.message || '')
+              .slice(0, 300);
+            console.error('admin telegram inbox reply failed', {
+              status: e.telegramStatus || null, description: reason
+            });
+            await sendTelegram(cfg, '⚠️ Reply পাঠানো যায়নি।' +
+              (reason ? '\nকারণ: ' + logic.escapeTelegramHtml(reason) : '') +
+              '\nDashboard Inbox থেকে আবার চেষ্টা করুন।',
+              String(chat.id)).catch(() => {});
+            return send(res, 200, { ok: true, inboxReply: false,
+              error: reason });
           }
         }
         await sendTelegram(cfg, 'এই message-এর reply কার কাছে যাবে ' +
@@ -1024,10 +1124,19 @@ module.exports = async (req, res) => {
       if (!cfg.cronSecret) {
         return fail(res, 500, 'CRON_SECRET সেট করা হয়নি। Vercel-এর Environment Variables-এ যোগ করুন।');
       }
-      const given = Buffer.from(req.headers.authorization || '');
-      const expected = Buffer.from('Bearer ' + cfg.cronSecret);
-      const ok = given.length === expected.length &&
-        crypto.timingSafeEqual(given, expected) &&
+      /* Exact secret must match (symbols/inner spaces included, as
+         Vercel sends it verbatim). Outer whitespace only is
+         normalized, since header values are trimmed in transit and
+         a stray leading/trailing space in the stored secret would
+         otherwise break every cron run. */
+      const given = Buffer.from(String(req.headers.authorization || '').trim());
+      const matches = (value) => {
+        const expected = Buffer.from(value);
+        return given.length === expected.length &&
+          crypto.timingSafeEqual(given, expected);
+      };
+      const ok = (matches(('Bearer ' + cfg.cronSecret).trim()) ||
+        matches('Bearer ' + cfg.cronSecret.trim())) &&
         logic.isCronAuthorized(req.headers.authorization, cfg.cronSecret);
       if (!ok) return fail(res, 401, 'Cron অনুমতি নেই।');
       const database = await db();
