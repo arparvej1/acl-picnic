@@ -185,7 +185,7 @@ function renderAdminEmployees() {
         ? '✅ Telegram connected' + (e.telegramUsername ? ' (@' + esc(e.telegramUsername) + ')' : '')
         : '❌ Telegram connect হয়নি') + '</div></div>' +
       '<div class="row-actions">' +
-      '<button class="btn btn-small" data-connect-emp="' + esc(e.code) + '" type="button">🔗 Connect Link Copy</button>' +
+      '<button class="btn btn-small" data-connect-emp="' + esc(e.code) + '" type="button">💬 Connect Message Copy</button>' +
       '<button class="btn btn-small" data-edit-emp="' + esc(e.code) + '" type="button">Edit</button>' +
       '<button class="btn btn-small btn-danger" data-del-emp="' + esc(e.code) + '" type="button">Delete</button>' +
       '</div></div>').join('')
@@ -197,8 +197,9 @@ function renderAdminEmployees() {
   document.querySelectorAll('[data-connect-emp]').forEach((b) =>
     b.addEventListener('click', () => {
       const e = employeeByCode(b.dataset.connectEmp);
-      copyText(L.telegramConnectLink(e.code),
-        '✅ ' + e.name + '-এর connect link copy হয়েছে। ওনাকে আলাদা করে পাঠান।');
+      copyText(L.telegramConnectMessage(e),
+        '✅ ' + e.name + '-এর connect message copy হয়েছে। ওনার Telegram-এ paste করে পাঠান, ' +
+        'link-এ click করে Start চাপলেই connect হবে।');
     }));
 }
 /* One Bengali message with every not-yet-connected employee's personal
@@ -206,32 +207,16 @@ function renderAdminEmployees() {
 async function copyAllConnectLinks() {
   const pending = state.employees.filter((e) => !e.telegramChatId);
   if (!pending.length) { toast('✅ সব employee-র Telegram connect হয়ে গেছে।'); return; }
-  const lines = [
-    'আসসালামু আলাইকুম। পিকনিকের reminder Telegram-এ private message-এ পেতে ' +
-    'নিজের নামের link-এ click করে Start চাপুন। একবার করলেই হবে।',
-    '⚠️ প্রত্যেকে শুধু নিজের নামের link-টাই ব্যবহার করবেন, অন্যেরটা নয়।',
-    ''
-  ];
-  pending.forEach((e) => lines.push(e.name + ': ' + L.telegramConnectLink(e.code)));
-  await copyText(lines.join('\n'),
-    '✅ ' + bnNum(pending.length) + ' জনের connect link copy হয়েছে।');
+  await copyText(L.telegramAllConnectLinksMessage(pending),
+    '✅ ' + bnNum(pending.length) + ' জনের connect message copy হয়েছে। ' +
+    'Paste করে পাঠান, প্রত্যেকে নিজের নামের link-এ click করে Start চাপলেই connect হবে।');
 }
 /* One Bengali instruction message admin can forward to everyone:
    connect by mobile-number share, no personal link needed. */
 async function copyTelegramInstructions() {
-  const text = [
-    'আসসালামু আলাইকুম।',
-    '',
-    'পিকনিকের reminder Telegram-এ private message-এ পেতে একবার connect করুন:',
-    '১. Telegram-এ @aclelectrical_bot খুলুন: https://t.me/aclelectrical_bot',
-    '২. Start চাপুন',
-    '৩. "📱 Mobile Number Share করুন" button চেপে নিজের mobile number share করুন',
-    '',
-    'Connect হলে bot confirmation message পাঠাবে। এরপর যে পিকনিকে আপনি যাবেন, ' +
-    'শুধু সেটার reminder-ই আপনার কাছে আসবে, অন্য কারো কাছে নয়।',
-    'একবার করলেই হবে।'
-  ].join('\n');
-  await copyText(text, '✅ নির্দেশনা copy হয়েছে। সবাইকে forward করে দিন।');
+  await copyText(L.telegramInstructionsMessage(),
+    '✅ সবার জন্য নির্দেশনা message copy হয়েছে। Paste করে সবাইকে পাঠান, ' +
+    'link-এ click করে Start চেপে mobile number share করলেই connect হবে।');
 }
 
 function renderDashboardOverview() {

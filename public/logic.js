@@ -327,6 +327,80 @@
   function telegramConnectLink(code){
     return 'https://t.me/aclelectrical_bot?start='+telegramStartParam(code);
   }
+  /* Ready-to-forward Bengali message for one employee: greeting with
+     name, why connect, tappable personal link on its own line.
+     **bold** renders in Telegram. */
+  function telegramConnectMessage(employee){
+    var name = employee && employee.name ? String(employee.name).trim() : '';
+    var code = employee && employee.code ? employee.code : '';
+    return [
+      'আসসালামু আলাইকুম' + (name ? ' **' + name + '**' : '') + ',',
+      '',
+      '🔔 **ACL Electrical — পিকনিক Reminder**',
+      '',
+      'এখন থেকে পিকনিকের reminder Telegram-এ আপনার private message-এ পাবেন — ' +
+      'শুধু যে পিকনিকে আপনি যাবেন, সেটারই। অন্য কেউ বিরক্ত হবে না।',
+      '',
+      'Connect করতে নিচের link-এ click করে **Start** চাপুন:',
+      '',
+      '👉 ' + telegramConnectLink(code),
+      '',
+      'Connect হলে bot আপনাকে confirmation message পাঠাবে। একবার connect করলেই হবে, ' +
+      'এরপর সব পিকনিকের reminder এখানেই আসবে।',
+      '',
+      'ধন্যবাদ — **ACL Electrical**'
+    ].join('\n');
+  }
+  /* Ready-to-forward instruction for everyone: bot link + Start +
+     mobile-number share, no personal link needed. */
+  function telegramInstructionsMessage(){
+    return [
+      'আসসালামু আলাইকুম সবাইকে,',
+      '',
+      '🔔 **ACL Electrical — পিকনিক Reminder**',
+      '',
+      'এখন থেকে পিকনিকের reminder Telegram-এ private message-এ পাবেন — ' +
+      'শুধু যে পিকনিকে আপনি যাবেন, সেটারই। অন্য কেউ বিরক্ত হবে না।',
+      '',
+      '**Connect করতে মাত্র ৩টি ধাপ:**',
+      '',
+      '১. নিচের link-এ click করে bot খুলুন:',
+      '👉 https://t.me/aclelectrical_bot',
+      '',
+      '২. **Start** চাপুন',
+      '',
+      '৩. **"📱 Mobile Number Share করুন"** button চেপে নিজের mobile number share করুন',
+      '',
+      'Connect হলে bot আপনাকে confirmation message পাঠাবে। একবার connect করলেই হবে, ' +
+      'এরপর সব পিকনিকের reminder এখানেই আসবে।',
+      '',
+      'ধন্যবাদ — **ACL Electrical**'
+    ].join('\n');
+  }
+  /* One message listing every pending employee's personal link,
+     each name bold with its link on the next line. */
+  function telegramAllConnectLinksMessage(employees){
+    var lines = [
+      'আসসালামু আলাইকুম সবাইকে,',
+      '',
+      '🔔 **ACL Electrical — পিকনিক Reminder**',
+      '',
+      'পিকনিকের reminder Telegram-এ private message-এ পেতে নিজের নামের link-এ ' +
+      'click করে **Start** চাপুন। একবার connect করলেই হবে।',
+      '',
+      '⚠️ প্রত্যেকে শুধু নিজের নামের link-টাই ব্যবহার করবেন, অন্যেরটা নয়।',
+      ''
+    ];
+    (employees || []).forEach(function(e){
+      lines.push('**' + (e.name || e.code) + '**');
+      lines.push('👉 ' + telegramConnectLink(e.code));
+      lines.push('');
+    });
+    lines.push('Connect হলে bot confirmation message পাঠাবে।');
+    lines.push('');
+    lines.push('ধন্যবাদ — **ACL Electrical**');
+    return lines.join('\n');
+  }
   function isValidTelegramChatId(v){
     return /^-?\d+$/.test(String(v===undefined||v===null?'':v).trim());
   }
@@ -474,6 +548,9 @@
     reminderKey: reminderKey,
     telegramStartParam: telegramStartParam,
     telegramConnectLink: telegramConnectLink,
+    telegramConnectMessage: telegramConnectMessage,
+    telegramInstructionsMessage: telegramInstructionsMessage,
+    telegramAllConnectLinksMessage: telegramAllConnectLinksMessage,
     isValidTelegramChatId: isValidTelegramChatId,
     normalizeBdMobile: normalizeBdMobile,
     escapeTelegramHtml: escapeTelegramHtml,
