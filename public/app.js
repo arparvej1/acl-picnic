@@ -1,6 +1,8 @@
 'use strict';
 const L = window.PicnicLogic;
-const state = { picnics: [], employees: [], admin: false, search: '' };
+const state = { picnics: [], employees: [], admin: false, search: '',
+  subscribers: [], notices: [], subSearch: '',
+  selectedSubs: new Set(), selectedEmps: new Set(), subscribersLoaded: false };
 const $ = (id) => document.getElementById(id);
 const BN_DAYS = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
 const BN_MONTHS = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই',
@@ -11,6 +13,7 @@ const DASHBOARD_TITLES = {
   overview: 'Dashboard — ACL Picnic',
   picnics: 'পিকনিক — Dashboard — ACL Picnic',
   employees: 'Employee List — Dashboard — ACL Picnic',
+  subscribers: 'Subscriber — Dashboard — ACL Picnic',
   excel: 'Excel Import / Export — Dashboard — ACL Picnic',
   telegram: 'Telegram Reminder — Dashboard — ACL Picnic'
 };
@@ -244,6 +247,8 @@ function renderDashboardOverview() {
       next ? esc(next.event || next.association) : '') +
     card('/dashboard/employees', '👥', 'Employee', bnNum(state.employees.length) + ' জন',
       'Telegram connected: ' + bnNum(connected) + ' জন') +
+    card('/dashboard/subscribers', '📢', 'Subscriber', 'Notice',
+      'single, multiple বা bulk message পাঠান') +
     card('/dashboard/telegram', '🔔', 'Telegram Reminder',
       bnNum(connected) + ' / ' + bnNum(state.employees.length),
       'connect করা employee') +
@@ -268,6 +273,7 @@ function applyDashboardSection() {
   });
   if (section === 'overview') renderDashboardOverview();
   if (section === 'telegram') loadTelegramStatus();
+  if (section === 'subscribers') loadSubscribers();
   return section;
 }
 
@@ -834,6 +840,195 @@ function printPdf() {
 }
 
 
+
+/* ---------- Subscribers + notice messaging ---------- */
+function noticeAudience() {
+  const r = document.querySelector('input[name="noticeAudience"]:checked');
+  return r ? r.value : 'subscribers';
+}
+async function loadSubscribers(force) {
+  if (state.subscribersLoaded && !force) { renderRecipients(); return; }
+  try {
+    const d = await api('/api/subscribers');
+    state.subscribers = d.subscribers || [];
+    state.notices = d.notices || [];
+    state.subscribersLoaded = true;
+    renderRecipients();
+    renderNoticeHistory();
+  } catch (err) {
+    $('subscriberSummary').textContent = err.message;
+  }
+}
+function visibleSubscribers() {
+  const q = state.subSearch.toLowerCase();
+  return state.subscribers.filter((s) => !q ||
+    [s.name, s.displayName, s.telegramUsername, s.mobile, s.employeeCode]
+      .join(' ').toLowerCase().includes(q));
+}
+function visibleEmployees() {
+  const q = state.subSearch.toLowerCase();
+  return state.employees.filter((e) => e.telegramChatId && (!q ||
+    [e.name, e.code, e.mobile, e.designation, e.telegramUsername]
+      .join(' ').toLowerCase().includes(q)));
+}
+function renderRecipients() {
+  const audience = noticeAudience();
+  const subs = visibleSubscribers();
+  const emps = visibleEmployees();
+  const activeSubs = state.subscribers.filter((s) => s.status !== 'blocked').length;
+  const connEmps = state.employees.filter((e) => e.telegramChatId).length;
+  $('subscriberSummary').innerHTML =
+    '👥 Subscriber: <b>' + bnNum(state.subscribers.length) + ' জন</b> (active ' +
+    bnNum(activeSubs) + ' জন) · Employee Telegram connected: <b>' +
+    bnNum(connEmps) + ' জন</b> · Select করা: subscriber ' +
+    bnNum(state.selectedSubs.size) + ' জন, employee ' +
+    bnNum(state.selectedEmps.size) + ' জন';
+  let html = '';
+  if (audience === 'subscribers' || audience === 'both') {
+    html += '<h3>Subscriber (' + bnNum(subs.length) + ' জন)</h3>' + (subs.length
+      ? subs.map((s) => {
+          const id = String(s.telegramChatId);
+          const joined = s.joinedAt
+            ? new Date(s.joinedAt).toLocaleDateString('bn-BD') : '';
+          return '<label class="admin-row recipient-row">' +
+            '<input type="checkbox" data-sub-check="' + esc(id) + '"' +
+            (state.selectedSubs.has(id) ? ' checked' : '') +
+            (s.status === 'blocked' ? ' disabled' : '') + '>' +
+            '<span><span class="title">' + esc(L.subscriberDisplayName(s)) + '</span>' +
+            '<span class="sub">' +
+            (s.telegramUsername ? ' @' + esc(s.telegramUsername) : '') +
+            (s.name && s.displayName && s.name !== s.displayName
+              ? ' · Telegram নাম: ' + esc(s.displayName) : '') +
+            (s.mobile ? ' · ' + esc(bnNum(s.mobile)) : ' · mobile দেয়নি') +
+            (s.employeeCode ? ' · Employee (' + esc(s.employeeCode) + ')' : '') +
+            (joined ? ' · যোগ দিয়েছেন ' + esc(joined) : '') +
+            (s.status === 'blocked' ? ' · ⛔ bot block করেছেন' : '') +
+            '</span></span></label>';
+        }).join('')
+      : '<p class="hint">এখনো কোনো subscriber নেই। কেউ @aclelectrical_bot-এ Start দিলেই এখানে নাম আসবে।</p>');
+  }
+  if (audience === 'employees' || audience === 'both') {
+    html += '<h3>Employee — Telegram connected (' + bnNum(emps.length) + ' জন)</h3>' +
+      (emps.length ? emps.map((e) =>
+        '<label class="admin-row recipient-row">' +
+        '<input type="checkbox" data-emp-check="' + esc(e.code) + '"' +
+        (state.selectedEmps.has(e.code) ? ' checked' : '') + '>' +
+        '<span><span class="title">' + esc(e.name) + '</span>' +
+        '<span class="sub"> (' + esc(e.code) + ')' +
+        (e.designation ? ' · ' + esc(e.designation) : '') +
+        (e.telegramUsername ? ' · @' + esc(e.telegramUsername) : '') +
+        '</span></span></label>').join('')
+      : '<p class="hint">কোনো employee এখনো Telegram connect করেননি।</p>');
+  }
+  $('recipientList').innerHTML = html;
+  document.querySelectorAll('[data-sub-check]').forEach((c) =>
+    c.addEventListener('change', () => {
+      if (c.checked) state.selectedSubs.add(c.dataset.subCheck);
+      else state.selectedSubs.delete(c.dataset.subCheck);
+      renderRecipients();
+    }));
+  document.querySelectorAll('[data-emp-check]').forEach((c) =>
+    c.addEventListener('change', () => {
+      if (c.checked) state.selectedEmps.add(c.dataset.empCheck);
+      else state.selectedEmps.delete(c.dataset.empCheck);
+      renderRecipients();
+    }));
+  updateNoticeCount();
+}
+function updateNoticeCount() {
+  const t = $('noticeText').value;
+  $('noticeCount').textContent = bnNum(t.length) + ' / ৩৫০০ অক্ষর';
+}
+function renderNoticeHistory() {
+  $('noticeHistory').innerHTML = state.notices.length
+    ? state.notices.map((n) => '<div class="admin-row"><div>' +
+      '<div class="title">' + esc(String(n.text || '').slice(0, 90)) +
+      (String(n.text || '').length > 90 ? '…' : '') + '</div>' +
+      '<div class="sub">' +
+      (n.createdAt ? esc(new Date(n.createdAt).toLocaleString('bn-BD')) + ' · ' : '') +
+      esc(n.audience === 'both' ? 'Subscriber + Employee'
+        : n.audience === 'employees' ? 'Employee' : 'Subscriber') +
+      (n.mode === 'all' ? ' (সবাইকে)' : ' (select করা)') +
+      ' · পেয়েছেন ' + bnNum(n.sent || 0) + ' জন' +
+      (n.failed ? ' · যায়নি ' + bnNum(n.failed) + ' জন' : '') +
+      '</div></div></div>').join('')
+    : '<p class="hint">এখনো কোনো notice পাঠানো হয়নি।</p>';
+}
+function noticeRecipientEstimate(mode) {
+  const audience = noticeAudience();
+  const list = [];
+  if (audience === 'subscribers' || audience === 'both') {
+    state.subscribers
+      .filter((s) => s.status !== 'blocked' &&
+        (mode === 'all' || state.selectedSubs.has(String(s.telegramChatId))))
+      .forEach((s) => list.push({ chatId: String(s.telegramChatId) }));
+  }
+  if (audience === 'employees' || audience === 'both') {
+    state.employees
+      .filter((e) => e.telegramChatId &&
+        (mode === 'all' || state.selectedEmps.has(e.code)))
+      .forEach((e) => list.push({ chatId: String(e.telegramChatId) }));
+  }
+  return L.dedupeRecipients(list).length;
+}
+async function sendNotice(mode) {
+  const text = $('noticeText').value.trim();
+  if (!text) { toast('আগে message লিখুন।', true); return; }
+  const count = noticeRecipientEstimate(mode);
+  if (!count) {
+    toast(mode === 'all'
+      ? 'পাঠানোর মতো কেউ নেই। আগে কাউকে bot-এ Start দিতে বলুন।'
+      : 'আগে কাউকে select করুন।', true);
+    return;
+  }
+  const audienceLabel = { subscribers: 'Subscriber', employees: 'Employee',
+    both: 'Subscriber + Employee' }[noticeAudience()];
+  const yes = await new Promise((resolve) => {
+    openModal('<h3>Notice পাঠাবেন?</h3>' +
+      '<p>' + esc(audienceLabel) + ' — মোট <b>' + bnNum(count) +
+      ' জন</b> এই message পাবেন' +
+      (mode === 'all' ? ' (সবাইকে bulk)' : ' (select করা)') + ':</p>' +
+      '<div class="notice-preview">📢 ACL Electrical\n\n' + esc(text) + '</div>' +
+      '<div class="modal-actions">' +
+      '<button class="btn" id="ntNo" type="button">না, থাক</button>' +
+      '<button class="btn btn-primary" id="ntYes" type="button">হ্যাঁ, পাঠান</button></div>');
+    $('ntNo').addEventListener('click', () => { closeModal(); resolve(false); });
+    $('ntYes').addEventListener('click', () => { closeModal(); resolve(true); });
+  });
+  if (!yes) return;
+  const btn = mode === 'all' ? $('btnNoticeAll') : $('btnNoticeSelected');
+  btn.disabled = true;
+  try {
+    const d = await api('/api/notice/send', {
+      method: 'POST',
+      body: JSON.stringify({
+        audience: noticeAudience(), mode, text,
+        subscriberIds: Array.from(state.selectedSubs),
+        employeeCodes: Array.from(state.selectedEmps)
+      })
+    });
+    toast('✅ Notice গেছে: ' + bnNum(d.sent) + ' জন পেয়েছেন' +
+      (d.failed ? ', ' + bnNum(d.failed) + ' জনকে যায়নি' : '') + '।');
+    await loadSubscribers(true);
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+}
+function exportSubscribersExcel() {
+  if (!state.subscribers.length) { toast('এখনো কোনো subscriber নেই।', true); return; }
+  const rows = state.subscribers.map((s) => ({
+    'Name': s.name || '', 'Telegram Display Name': s.displayName || '',
+    'Telegram Username': s.telegramUsername ? '@' + s.telegramUsername : '',
+    'Mobile': s.mobile || '', 'Employee Code': s.employeeCode || '',
+    'Status': s.status || 'active',
+    'Joined': s.joinedAt ? new Date(s.joinedAt).toISOString().slice(0, 10) : ''
+  }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,
+    XLSX.utils.json_to_sheet(rows), 'Subscribers');
+  XLSX.writeFile(wb, 'acl-subscribers.xlsx');
+  toast('✅ Subscriber Excel download হয়েছে।');
+}
+
 /* ---------- Telegram reminder (dashboard) ---------- */
 function upcomingNotConnectedHtml() {
   const today = L.dhakaParts(new Date()).date;
@@ -990,6 +1185,32 @@ $('btnCopyConnectLinks').addEventListener('click', copyAllConnectLinks);
 $('btnCopyTelegramInstructions').addEventListener('click', copyTelegramInstructions);
 $('btnCopyTelegramInstructions2').addEventListener('click', copyTelegramInstructions);
 $('btnTelegramChats').addEventListener('click', telegramFindChats);
+document.querySelectorAll('input[name="noticeAudience"]').forEach((r) =>
+  r.addEventListener('change', renderRecipients));
+$('noticeText').addEventListener('input', updateNoticeCount);
+$('subscriberSearch').addEventListener('input', (e) => {
+  state.subSearch = e.target.value.trim(); renderRecipients();
+});
+$('chkSelectAllRecipients').addEventListener('change', (e) => {
+  const audience = noticeAudience();
+  if (audience === 'subscribers' || audience === 'both') {
+    visibleSubscribers().filter((s) => s.status !== 'blocked').forEach((s) => {
+      if (e.target.checked) state.selectedSubs.add(String(s.telegramChatId));
+      else state.selectedSubs.delete(String(s.telegramChatId));
+    });
+  }
+  if (audience === 'employees' || audience === 'both') {
+    visibleEmployees().forEach((emp) => {
+      if (e.target.checked) state.selectedEmps.add(emp.code);
+      else state.selectedEmps.delete(emp.code);
+    });
+  }
+  renderRecipients();
+});
+$('btnNoticeSelected').addEventListener('click', () => sendNotice('selected'));
+$('btnNoticeAll').addEventListener('click', () => sendNotice('all'));
+$('btnSubscriberRefresh').addEventListener('click', () => loadSubscribers(true));
+$('btnSubscriberExport').addEventListener('click', exportSubscribersExcel);
 $('importFile').addEventListener('change', (e) => {
   if (e.target.files[0]) handleImportFile(e.target.files[0]);
   e.target.value = '';

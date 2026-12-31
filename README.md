@@ -27,7 +27,7 @@ Excel import/export with preview, PDF printing, and per-event custom reminders.
   password login, then add, edit, and delete picnics one by one.
   Every dashboard section has its own URL: `/dashboard` (overview with
   summary counts), `/dashboard/picnics`, `/dashboard/employees`,
-  `/dashboard/excel`, and `/dashboard/telegram`. Direct visits and
+  `/dashboard/subscribers`, `/dashboard/excel`, and `/dashboard/telegram`. Direct visits and
   refreshes work on each URL, browser back/forward works, and opening
   one while signed out returns you to that same page after login.
   Undated picnics are pinned to the top with a "তারিখ দিতে হবে" (date needed)
@@ -80,7 +80,7 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
 - **Login** is at `/login` (username from `ADMIN_USERNAME`, default `admin`;
   password from `ADMIN_PASSWORD`); **dashboard** sections live at
   `/dashboard` (overview), `/dashboard/picnics`, `/dashboard/employees`,
-  `/dashboard/excel` and `/dashboard/telegram`. Opening any of them
+  `/dashboard/subscribers`, `/dashboard/excel` and `/dashboard/telegram`. Opening any of them
   while signed out redirects to `/login?next=<that page>` and returns
   there after login. Unknown dashboard sub-paths fall back to
   `/dashboard`.
@@ -123,6 +123,21 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
   runs at most once daily and fires within its scheduled hour, so with one
   job per hour a reminder message can arrive up to about an hour after the
   set time; the `reminderLog` dedupe prevents repeats at later checks.
+- **Public subscribers & notices:** the bot is not only for picnics.
+  Anyone who presses Start registers immediately as a subscriber with
+  their Telegram username/display name — no approval, and name/mobile
+  are optional profile extras they can add later from the bot's buttons
+  (✍️ নাম দিন / 📱 Mobile Number Share করুন). Employees who connect are
+  marked with their employee code, but picnic reminders still go only
+  to selected employee attendees. Dashboard → Subscriber
+  (`/dashboard/subscribers`) lists subscribers (search, joined date,
+  status, Excel export) and sends a notice to a single person, multiple
+  selected people, or everyone at once (bulk), with audience choice
+  Subscriber / connected Employee / Both (deduplicated by chat ID),
+  a confirmation modal with recipient count and preview, sent/failed
+  report, blocked marking when Telegram returns 403, and a recent
+  notice history (`noticeLog`). Subscribers are admin-only and never
+  appear in the public API.
 
 ## Screenshots
 
@@ -253,7 +268,8 @@ Rules:
    `ADMIN_PASSWORD`, চাইলে `ADMIN_USERNAME` (না দিলে `admin`), `SESSION_SECRET`
    আর `IMGBB_API_KEY`। তারপর Deploy। Admin login: `/login`, dashboard:
    `/dashboard` (সারসংক্ষেপ), `/dashboard/picnics` (পিকনিক),
-   `/dashboard/employees` (Employee List), `/dashboard/excel`
+   `/dashboard/employees` (Employee List), `/dashboard/subscribers`
+   (Subscriber — notice পাঠানো), `/dashboard/excel`
    (Excel Import/Export), `/dashboard/telegram` (Telegram Reminder) —
    প্রতিটার আলাদা URL, সরাসরি খোলা যাবে।
 4. **প্রথম তথ্য:** site খুলে Admin Login করে `acl-picnic-initial-import.xlsx`

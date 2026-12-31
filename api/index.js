@@ -248,17 +248,18 @@ async function telegramCall(cfg, method, payload) {
   const data = await resp.json().catch(() => null);
   if (!resp.ok || !data || data.ok !== true) {
     const desc = (data && data.description) || ('HTTP ' + resp.status);
+    const tgErr = (msg) => { const e = new Error(msg); e.telegramStatus = resp.status; return e; };
     if (/secret token contains illegal characters/i.test(desc)) {
-      throw new Error('TELEGRAM_WEBHOOK_SECRET-এ ভুল চিহ্ন আছে। ' +
+      throw tgErr('TELEGRAM_WEBHOOK_SECRET-এ ভুল চিহ্ন আছে। ' +
         'Secret-এ শুধু ইংরেজি অক্ষর, সংখ্যা, - আর _ ব্যবহার করা যাবে, ' +
         'space বা অন্য চিহ্ন নয়। Vercel-এ secret বদলে redeploy করে আবার চেষ্টা করুন।');
     }
     if (method === 'setWebhook' || method === 'deleteWebhook' ||
         method === 'getWebhookInfo') {
-      throw new Error('Webhook-এর কাজ হয়নি: ' + desc +
+      throw tgErr('Webhook-এর কাজ হয়নি: ' + desc +
         '। TELEGRAM_BOT_TOKEN ঠিক আছে কিনা দেখুন।');
     }
-    throw new Error('Telegram-এ message যায়নি: ' + desc +
+    throw tgErr('Telegram-এ message যায়নি: ' + desc +
       '। Bot token ঠিক আছে কিনা দেখুন, আর যাকে পাঠাচ্ছেন তিনি bot-কে /start করেছেন কিনা নিশ্চিত করুন।');
   }
   return data.result;
@@ -271,16 +272,46 @@ async function sendTelegram(cfg, text, chatId, extra) {
 /* Reply keyboard asking the employee to share their own mobile number;
    Telegram only sends the number when they tap it. */
 const CONTACT_KEYBOARD = {
-  keyboard: [[{ text: '📱 Mobile Number Share করুন', request_contact: true }]],
+  keyboard: [
+    [{ text: '📱 Mobile Number Share করুন', request_contact: true }],
+    [{ text: '✍️ নাম দিন' }]
+  ],
   resize_keyboard: true, one_time_keyboard: true
 };
 const REMOVE_KEYBOARD = { remove_keyboard: true };
 function telegramWelcomeText() {
   return 'আসসালামু আলাইকুম! <b>ACL Electrical</b> bot-এ স্বাগতম।\n\n' +
-    'পিকনিকের reminder private message-এ পেতে নিচের ' +
-    '<b>📱 Mobile Number Share করুন</b> button চেপে আপনার নিজের mobile number share করুন। ' +
-    'Website employee list-এর সাথে number মিলিয়ে আপনাকে চিনে নেবে।\n\n' +
-    'অথবা অফিস থেকে দেওয়া আপনার নিজের connect link-এ click করেও connect করতে পারেন।';
+    '✅ আপনি register হয়ে গেছেন। এখন থেকে ACL Electrical-এর notice আর ' +
+    'গুরুত্বপূর্ণ message এখানে private message-এ পাবেন।\n\n' +
+    'চাইলে নিচের button দিয়ে আপনার <b>নাম</b> আর <b>mobile number</b> দিয়ে ' +
+    'profile-টা complete করতে পারেন, না দিলেও notice পাবেন।\n\n' +
+    'আপনি ACL Electrical-এর employee হলে mobile number share করলে ' +
+    'পিকনিকের reminder-ও এখানেই পাবেন।';
+}
+/* Public subscribers: anyone who starts the bot registers at once with
+   their Telegram username/display name — no approval, name/phone are
+   optional profile extras. Employees additionally get employeeCode
+   marked here; picnic reminders stay employee-attendee based only. */
+async function upsertSubscriber(database, msg, chat, extra) {
+  const from = msg.from || {};
+  const displayName = [str(from.first_name), str(from.last_name)]
+    .filter(Boolean).join(' ');
+  const set = {
+    telegramUsername: str(from.username),
+    displayName,
+    status: 'active',
+    lastSeenAt: new Date(),
+    updatedAt: new Date()
+  };
+  Object.assign(set, extra || {});
+  await database.collection('subscribers').updateOne(
+    { telegramChatId: String(chat.id) },
+    { $set: set,
+      $setOnInsert: { telegramChatId: String(chat.id), name: '', mobile: '',
+        employeeCode: '', source: 'start', joinedAt: new Date() } },
+    { upsert: true });
+  return database.collection('subscribers')
+    .findOne({ telegramChatId: String(chat.id) });
 }
 async function connectEmployeeTelegram(database, cfg, employee, msg, chat) {
   const wasConnectedElsewhere = employee.telegramChatId &&
@@ -405,10 +436,12 @@ module.exports = async (req, res) => {
     const admin = isAdmin(req);
 
 
-    // Telegram webhook, two connect methods: (1) personal connect link
-    // t.me/aclelectrical_bot?start=<code> -> "/start <code>"; (2) plain
-    // /start -> bot asks to share own mobile number, matched against
-    // the employee list. Secret header must match env.
+    // Telegram webhook. Anyone who starts the bot registers at once as
+    // a public subscriber (no approval) for ACL Electrical notices.
+    // Employees additionally connect for picnic reminders, two ways:
+    // (1) personal connect link /start <code>; (2) sharing own mobile
+    // number matched against the employee list. Name/phone given later
+    // only update the subscriber profile. Secret header must match env.
     if (parts[0] === 'telegram-webhook' && method === 'POST') {
       const cfg = telegramConfig();
       if (!cfg.webhookSecret) {
@@ -423,72 +456,105 @@ module.exports = async (req, res) => {
       const msg = body.message || {};
       const chat = msg.chat || {};
       const text = str(msg.text);
-      // Only private chats can connect an employee.
+      // Only private chats register/connect.
       if (chat.type !== 'private' || !chat.id) return send(res, 200, { ok: true });
+      const database = await db();
 
-      // Method 2: employee shares their own mobile number; match it
-      // against the employee list. Someone else's contact never counts.
+      // Shared mobile number: own contact only. Updates subscriber
+      // profile; if it matches exactly one employee, that employee is
+      // connected for picnic reminders too.
       if (msg.contact) {
         const contact = msg.contact;
         if (!contact.user_id || !msg.from || Number(contact.user_id) !== Number(msg.from.id)) {
-          await sendTelegram(cfg, 'দুঃখিত, অন্য কারো number দিয়ে connect করা যাবে না। ' +
+          await upsertSubscriber(database, msg, chat);
+          await sendTelegram(cfg, 'দুঃখিত, অন্য কারো number দেওয়া যাবে না। ' +
             'নিচের button চেপে আপনার <b>নিজের</b> mobile number share করুন।',
             String(chat.id), { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
           return send(res, 200, { ok: true, linked: false });
         }
-        const mobile = logic.normalizeBdMobile(contact.phone_number);
-        const database = await db();
+        const mobile = logic.normalizeBdMobile(contact.phone_number) ||
+          str(contact.phone_number);
+        await upsertSubscriber(database, msg, chat, { mobile });
         const all = await database.collection('employees')
           .find({}, { projection: { _id: 0 } }).toArray();
-        const matches = mobile
-          ? all.filter((e) => logic.normalizeBdMobile(e.mobile) === mobile) : [];
-        if (matches.length === 0) {
-          await sendTelegram(cfg, 'দুঃখিত, এই mobile number-টা employee list-এ পাওয়া যায়নি। ' +
-            'অফিসে/admin-এর সাথে যোগাযোগ করুন, অথবা অফিস থেকে দেওয়া আপনার নিজের ' +
-            'connect link-এ click করে connect করুন।',
-            String(chat.id), { reply_markup: REMOVE_KEYBOARD }).catch(() => {});
-          return send(res, 200, { ok: true, linked: false });
+        const matches = logic.normalizeBdMobile(contact.phone_number)
+          ? all.filter((e) => logic.normalizeBdMobile(e.mobile) ===
+              logic.normalizeBdMobile(contact.phone_number)) : [];
+        if (matches.length === 1) {
+          await upsertSubscriber(database, msg, chat,
+            { mobile, employeeCode: matches[0].code });
+          await connectEmployeeTelegram(database, cfg, matches[0], msg, chat);
+          return send(res, 200, { ok: true, linked: true, code: matches[0].code });
         }
-        if (matches.length > 1) {
-          await sendTelegram(cfg, 'দুঃখিত, এই mobile number দিয়ে একাধিক employee পাওয়া গেছে, ' +
-            'তাই নিজে থেকে connect করা হলো না। অনুগ্রহ করে অফিসে/admin-এর সাথে যোগাযোগ করুন।',
-            String(chat.id), { reply_markup: REMOVE_KEYBOARD }).catch(() => {});
-          return send(res, 200, { ok: true, linked: false });
-        }
-        await connectEmployeeTelegram(database, cfg, matches[0], msg, chat);
-        return send(res, 200, { ok: true, linked: true, code: matches[0].code });
+        await sendTelegram(cfg, '✅ ধন্যবাদ! আপনার mobile number profile-এ save হয়েছে। ' +
+          'ACL Electrical-এর notice এখানেই পাবেন।' +
+          (matches.length > 1
+            ? ' Employee হিসেবে connect করতে অফিসে/admin-এর সাথে যোগাযোগ করুন।' : ''),
+          String(chat.id), { reply_markup: REMOVE_KEYBOARD }).catch(() => {});
+        return send(res, 200, { ok: true, linked: false, subscriber: true });
       }
 
       const m = text.match(/^\/start(?:@\w+)?(?:\s+(\S+))?/);
-      if (!m) {
-        // /help or any other text: short instructions + contact button.
+      if (m) {
+        const param = m[1] || '';
+        if (param) {
+          const all = await database.collection('employees')
+            .find({}, { projection: { _id: 0 } }).toArray();
+          const employee = all.find((e) => logic.telegramStartParam(e.code) === param) ||
+            all.find((e) => logic.telegramStartParam(e.code).toLowerCase() ===
+              param.toLowerCase()) || null;
+          if (employee) {
+            await upsertSubscriber(database, msg, chat,
+              { employeeCode: employee.code, source: 'connect-link' });
+            await connectEmployeeTelegram(database, cfg, employee, msg, chat);
+            return send(res, 200, { ok: true, linked: true, code: employee.code });
+          }
+          // Unknown code: still register as public subscriber.
+          await upsertSubscriber(database, msg, chat, { source: 'start' });
+          await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
+            { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
+          return send(res, 200, { ok: true, linked: false, subscriber: true });
+        }
+        await upsertSubscriber(database, msg, chat, { source: 'start' });
         await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
           { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
-        return send(res, 200, { ok: true });
+        return send(res, 200, { ok: true, subscriber: true });
       }
-      const param = m[1] || '';
-      if (!param) {
-        // Plain /start: welcome + mobile-share button (method 2).
-        await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
-          { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
-        return send(res, 200, { ok: true });
+
+      // Name update flow: button asks, next plain text saves as name.
+      if (text === '✍️ নাম দিন' || /^\/name(?:@\w+)?$/.test(text)) {
+        await upsertSubscriber(database, msg, chat, { awaitingName: true });
+        await sendTelegram(cfg, 'আপনার পুরো নামটা লিখে পাঠান।',
+          String(chat.id), { reply_markup: REMOVE_KEYBOARD }).catch(() => {});
+        return send(res, 200, { ok: true, subscriber: true });
       }
-      // Method 1: personal connect link /start <code> (unchanged).
-      const database = await db();
-      const all = await database.collection('employees')
-        .find({}, { projection: { _id: 0 } }).toArray();
-      const employee = all.find((e) => logic.telegramStartParam(e.code) === param) ||
-        all.find((e) => logic.telegramStartParam(e.code).toLowerCase() === param.toLowerCase()) ||
-        null;
-      if (!employee) {
-        await sendTelegram(cfg, 'দুঃখিত, এই link-টা চেনা যায়নি। অফিস থেকে আপনার নিজের ' +
-          'connect link-টা আবার নিয়ে চেষ্টা করুন, অথবা নিচের button চেপে নিজের ' +
-          'mobile number share করে connect করুন।',
+      const nameCmd = text.match(/^\/name(?:@\w+)?\s+(.+)$/);
+      if (nameCmd) {
+        await upsertSubscriber(database, msg, chat,
+          { name: nameCmd[1].trim().slice(0, 100), awaitingName: false });
+        await sendTelegram(cfg, '✅ ধন্যবাদ, <b>' +
+          logic.escapeTelegramHtml(nameCmd[1].trim().slice(0, 100)) +
+          '</b>! আপনার নাম profile-এ save হয়েছে।',
           String(chat.id), { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
-        return send(res, 200, { ok: true, linked: false });
+        return send(res, 200, { ok: true, subscriber: true });
       }
-      await connectEmployeeTelegram(database, cfg, employee, msg, chat);
-      return send(res, 200, { ok: true, linked: true, code: employee.code });
+      const existing = await database.collection('subscribers')
+        .findOne({ telegramChatId: String(chat.id) });
+      if (existing && existing.awaitingName && text && !text.startsWith('/')) {
+        await upsertSubscriber(database, msg, chat,
+          { name: text.slice(0, 100), awaitingName: false });
+        await sendTelegram(cfg, '✅ ধন্যবাদ, <b>' +
+          logic.escapeTelegramHtml(text.slice(0, 100)) +
+          '</b>! আপনার নাম profile-এ save হয়েছে। চাইলে নিচের button দিয়ে ' +
+          'mobile number-ও দিতে পারেন।',
+          String(chat.id), { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
+        return send(res, 200, { ok: true, subscriber: true });
+      }
+      // /help or any other text: register/update + welcome.
+      await upsertSubscriber(database, msg, chat);
+      await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
+        { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
+      return send(res, 200, { ok: true, subscriber: true });
     }
 
     // Vercel Cron: GET /api/telegram-reminders with Authorization: Bearer CRON_SECRET
@@ -788,6 +854,87 @@ module.exports = async (req, res) => {
       return send(res, 200, { ok: true, chats,
         hint: chats.length ? '' :
           'কোনো group পাওয়া যায়নি। @aclelectrical_bot-কে group-এ যোগ করে group-এ একটা message লিখুন, তারপর আবার চেষ্টা করুন।' });
+    }
+
+    /* Public subscribers + notice messaging (admin only). Subscribers
+       are never in the public API. */
+    if (parts[0] === 'subscribers' && method === 'GET') {
+      const [subscribers, notices] = await Promise.all([
+        database.collection('subscribers')
+          .find({}, { projection: { _id: 0 } }).toArray(),
+        database.collection('noticeLog')
+          .find({}, { projection: { _id: 0 } }).toArray()
+      ]);
+      subscribers.sort((a, b) =>
+        String(b.joinedAt || '').localeCompare(String(a.joinedAt || '')));
+      notices.sort((a, b) =>
+        String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      return send(res, 200, { ok: true, subscribers,
+        notices: notices.slice(0, 20) });
+    }
+    if (parts[0] === 'notice' && parts[1] === 'send' && method === 'POST') {
+      const cfg = telegramConfig();
+      if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');
+      const body = await readBody(req);
+      const text = str(body.text);
+      if (!text) return fail(res, 400, 'Message লিখুন, তারপর পাঠান।');
+      if (text.length > 3500) {
+        return fail(res, 400, 'Message অনেক লম্বা। ৩৫০০ অক্ষরের মধ্যে রাখুন।');
+      }
+      const audience = ['subscribers', 'employees', 'both'].includes(body.audience)
+        ? body.audience : 'subscribers';
+      const mode = body.mode === 'all' ? 'all' : 'selected';
+      const wantedSubs = new Set((Array.isArray(body.subscriberIds)
+        ? body.subscriberIds : []).map(String));
+      const wantedEmps = new Set((Array.isArray(body.employeeCodes)
+        ? body.employeeCodes : []).map(String));
+      const recipients = [];
+      if (audience === 'subscribers' || audience === 'both') {
+        const subs = await database.collection('subscribers')
+          .find({}, { projection: { _id: 0 } }).toArray();
+        subs.filter((s) => s.status !== 'blocked' &&
+            (mode === 'all' || wantedSubs.has(String(s.telegramChatId))))
+          .forEach((s) => recipients.push({ chatId: String(s.telegramChatId),
+            name: logic.subscriberDisplayName(s), kind: 'subscriber' }));
+      }
+      if (audience === 'employees' || audience === 'both') {
+        const emps = await database.collection('employees')
+          .find({}, { projection: { _id: 0 } }).toArray();
+        emps.filter((e) => e.telegramChatId &&
+            (mode === 'all' || wantedEmps.has(String(e.code))))
+          .forEach((e) => recipients.push({ chatId: String(e.telegramChatId),
+            name: e.name, kind: 'employee' }));
+      }
+      const unique = logic.dedupeRecipients(recipients);
+      if (!unique.length) {
+        return fail(res, 400, 'কাউকে select করা হয়নি, অথবা select করা কেউ ' +
+          'Telegram connect করেননি। আগে কাউকে select করুন।');
+      }
+      const html = logic.formatNoticeMessage(text);
+      let sent = 0, failed = 0;
+      const failedChatIds = [];
+      for (const r of unique) {
+        try {
+          await sendTelegram(cfg, html, r.chatId);
+          sent++;
+        } catch (e) {
+          failed++;
+          failedChatIds.push(r.chatId);
+          if (e.telegramStatus === 403) {
+            await database.collection('subscribers').updateOne(
+              { telegramChatId: r.chatId },
+              { $set: { status: 'blocked', updatedAt: new Date() } })
+              .catch(() => {});
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+      await database.collection('noticeLog').insertOne({
+        audience, mode, recipientCount: unique.length, sent, failed,
+        failedChatIds, text, createdAt: new Date()
+      }).catch(() => {});
+      return send(res, 200, { ok: true, recipientCount: unique.length,
+        sent, failed });
     }
 
     if (parts[0] === 'upload-poster' && method === 'POST') {

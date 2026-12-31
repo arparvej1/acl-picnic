@@ -78,6 +78,12 @@ code { background: #eef4ea; padding: 1px 6px; border-radius: 5px; }
 .warn { background: #fef3c7; border: 1px solid #f59e0b; border-radius: 8px; padding: 8px 10px; margin: 8px 0; font-size: 14px; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #14532d; color: #fff; padding: 12px 20px; border-radius: 10px; z-index: 100; max-width: 92vw; text-align: center; box-shadow: 0 4px 18px rgba(0,0,0,.3); }
 .toast.error { background: #b91c1c; }
+.radio-inline { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; margin-right: 14px; cursor: pointer; }
+.select-all-row { display: flex; gap: 8px; align-items: center; font-weight: 700; padding: 8px 2px; cursor: pointer; }
+.recipient-row { display: flex; gap: 10px; align-items: flex-start; }
+.recipient-row input[type="checkbox"] { margin-top: 4px; width: 18px; height: 18px; }
+#subscriberSearch { padding: 9px 12px; border: 1px solid #b9cdb4; border-radius: 8px; font-size: 16px; min-width: 240px; font-family: inherit; }
+.notice-preview { white-space: pre-wrap; background: #f2f7f0; border: 1px solid #dbe7d7; border-radius: 10px; padding: 12px; margin: 10px 0; }
 .print-only { display: none; }
 @media print {
   body { background: #fff; }

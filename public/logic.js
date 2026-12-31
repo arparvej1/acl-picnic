@@ -504,7 +504,7 @@
   }
 
   /* --- Dashboard routes: every section has its own URL --- */
-  var DASHBOARD_SECTIONS = ['overview', 'picnics', 'employees', 'excel', 'telegram'];
+  var DASHBOARD_SECTIONS = ['overview', 'picnics', 'employees', 'subscribers', 'excel', 'telegram'];
   function normalizePath(path){
     var p = String(path || '/').split('?')[0].split('#')[0];
     if (p.charAt(0) !== '/') p = '/' + p;
@@ -534,6 +534,29 @@
     return section ? dashboardPathForSection(section) : '/dashboard';
   }
 
+
+  /* Notice message sent from dashboard: plain admin text, HTML-escaped
+     so < > & in the text can never break Telegram formatting. */
+  function formatNoticeMessage(text){
+    return '📢 <b>ACL Electrical</b>\n\n' + escapeTelegramHtml(String(text||'').trim());
+  }
+  /* Recipients for a notice: dedupe by Telegram chat id so a person who
+     is both subscriber and employee gets the message only once. */
+  function dedupeRecipients(list){
+    var seen={}, out=[];
+    (list||[]).forEach(function(r){
+      var id=String((r&&r.chatId)||'').trim();
+      if(!id||seen[id]) return;
+      seen[id]=true;
+      out.push({chatId:id, name:(r&&r.name)||'', kind:(r&&r.kind)||''});
+    });
+    return out;
+  }
+  function subscriberDisplayName(s){
+    s=s||{};
+    return s.name || s.displayName ||
+      (s.telegramUsername ? '@'+s.telegramUsername : '') || 'নাম নেই';
+  }
 
   return {
     PICNIC_FIELDS: PICNIC_FIELDS,
@@ -574,6 +597,9 @@
     isCronAuthorized: isCronAuthorized,
     isValidSecretToken: isValidSecretToken,
     webhookStatusFromInfo: webhookStatusFromInfo,
+    formatNoticeMessage: formatNoticeMessage,
+    dedupeRecipients: dedupeRecipients,
+    subscriberDisplayName: subscriberDisplayName,
     DASHBOARD_SECTIONS: DASHBOARD_SECTIONS,
     normalizePath: normalizePath,
     dashboardSectionFromPath: dashboardSectionFromPath,

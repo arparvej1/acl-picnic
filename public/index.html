@@ -51,6 +51,7 @@
         <a class="tab" data-tab="overview" href="/dashboard">সারসংক্ষেপ</a>
         <a class="tab" data-tab="picnics" href="/dashboard/picnics">পিকনিক</a>
         <a class="tab" data-tab="employees" href="/dashboard/employees">Employee List</a>
+        <a class="tab" data-tab="subscribers" href="/dashboard/subscribers">Subscriber</a>
         <a class="tab" data-tab="excel" href="/dashboard/excel">Excel Import / Export</a>
         <a class="tab" data-tab="telegram" href="/dashboard/telegram">Telegram Reminder</a>
       </nav>
@@ -80,6 +81,42 @@
         </span>
       </div>
       <div id="adminEmployeeList"></div>
+    </div>
+
+    <div id="tab-subscribers" class="tab-body hidden">
+      <p class="hint">Bot-এ (<b>@aclelectrical_bot</b>) যে কেউ Start দিলেই approval ছাড়া
+      subscriber হয়ে যাবে, নাম/mobile না দিলেও। তাদের কাছে এখান থেকে notice পাঠানো যাবে —
+      একজনকে, select করা কয়েকজনকে, অথবা সবাইকে একসাথে (bulk)।
+      পিকনিকের reminder আগের মতোই শুধু select করা employee attendee-রাই পাবেন।</p>
+      <div class="field">
+        <label>কাদের কাছে পাঠাবেন?</label>
+        <label class="radio-inline"><input type="radio" name="noticeAudience" value="subscribers" checked> Subscriber</label>
+        <label class="radio-inline"><input type="radio" name="noticeAudience" value="employees"> Employee (Telegram connected)</label>
+        <label class="radio-inline"><input type="radio" name="noticeAudience" value="both"> দুই দলই</label>
+      </div>
+      <div class="field">
+        <label for="noticeText">Message</label>
+        <textarea id="noticeText" rows="5" maxlength="3500"
+          placeholder="Notice-এর লেখা এখানে লিখুন…"></textarea>
+        <div class="sub" id="noticeCount"></div>
+      </div>
+      <div class="row-between">
+        <input id="subscriberSearch" type="search" placeholder="খুঁজুন: নাম, username, mobile…">
+        <span>
+          <button id="btnSubscriberExport" class="btn" type="button">⬇️ Subscriber Excel</button>
+          <button id="btnSubscriberRefresh" class="btn" type="button">↻ Refresh</button>
+        </span>
+      </div>
+      <div id="subscriberSummary" class="hint">Subscriber তালিকা লোড হচ্ছে…</div>
+      <label class="select-all-row"><input type="checkbox" id="chkSelectAllRecipients">
+        দেখানো সবাইকে select করুন</label>
+      <div id="recipientList"></div>
+      <div class="excel-actions">
+        <button id="btnNoticeSelected" class="btn btn-primary" type="button">✉️ Select করা জনকে পাঠান</button>
+        <button id="btnNoticeAll" class="btn" type="button">📢 সবাইকে পাঠান (Bulk)</button>
+      </div>
+      <h3>আগে পাঠানো notice</h3>
+      <div id="noticeHistory"><p class="hint">এখনো কোনো notice পাঠানো হয়নি।</p></div>
     </div>
 
     <div id="tab-excel" class="tab-body hidden">
