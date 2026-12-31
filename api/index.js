@@ -248,6 +248,16 @@ async function telegramCall(cfg, method, payload) {
   const data = await resp.json().catch(() => null);
   if (!resp.ok || !data || data.ok !== true) {
     const desc = (data && data.description) || ('HTTP ' + resp.status);
+    if (/secret token contains illegal characters/i.test(desc)) {
+      throw new Error('TELEGRAM_WEBHOOK_SECRET-এ ভুল চিহ্ন আছে। ' +
+        'Secret-এ শুধু ইংরেজি অক্ষর, সংখ্যা, - আর _ ব্যবহার করা যাবে, ' +
+        'space বা অন্য চিহ্ন নয়। Vercel-এ secret বদলে redeploy করে আবার চেষ্টা করুন।');
+    }
+    if (method === 'setWebhook' || method === 'deleteWebhook' ||
+        method === 'getWebhookInfo') {
+      throw new Error('Webhook-এর কাজ হয়নি: ' + desc +
+        '। TELEGRAM_BOT_TOKEN ঠিক আছে কিনা দেখুন।');
+    }
     throw new Error('Telegram-এ message যায়নি: ' + desc +
       '। Bot token ঠিক আছে কিনা দেখুন, আর যাকে পাঠাচ্ছেন তিনি bot-কে /start করেছেন কিনা নিশ্চিত করুন।');
   }
@@ -657,10 +667,36 @@ module.exports = async (req, res) => {
     if (parts[0] === 'telegram' && parts[1] === 'status' && method === 'GET') {
       const cfg = telegramConfig();
       const settings = await getSettings(database);
+      /* Ask Telegram whether the webhook is actually on, so the
+         dashboard can show ✅/❌ instead of guessing. Failure here
+         (missing/invalid token, network) must not break the page. */
+      let webhook = { webhookActive: false, webhookUrl: '',
+        pendingUpdateCount: 0, lastErrorMessage: '', lastErrorDate: null };
+      let webhookError = '';
+      if (!cfg.token) {
+        webhookError = 'TELEGRAM_BOT_TOKEN সেট করা হয়নি, তাই webhook চালু আছে কিনা দেখা যাচ্ছে না।';
+      } else {
+        try {
+          const info = await telegramCall(cfg, 'getWebhookInfo', {});
+          webhook = logic.webhookStatusFromInfo(info,
+            siteUrl(req) + '/api/telegram-webhook');
+        } catch (e) {
+          webhookError = 'Webhook-এর অবস্থা দেখা যায়নি। ' +
+            'TELEGRAM_BOT_TOKEN ঠিক আছে কিনা দেখুন।';
+        }
+      }
       return send(res, 200, { ok: true,
         bot: '@aclelectrical_bot',
         tokenSet: !!cfg.token, chatIdSet: !!cfg.chatId,
         cronSecretSet: !!cfg.cronSecret, webhookSecretSet: !!cfg.webhookSecret,
+        cronSecretValid: logic.isValidSecretToken(cfg.cronSecret),
+        webhookSecretValid: logic.isValidSecretToken(cfg.webhookSecret),
+        webhookActive: webhook.webhookActive,
+        webhookUrl: webhook.webhookUrl,
+        pendingUpdateCount: webhook.pendingUpdateCount,
+        lastErrorMessage: webhook.lastErrorMessage,
+        lastErrorDate: webhook.lastErrorDate,
+        webhookError,
         groupReminder: settings.groupReminder,
         configured: telegramMissing(cfg).length === 0,
         missing: telegramMissing(cfg) });
@@ -678,11 +714,26 @@ module.exports = async (req, res) => {
         return fail(res, 400, 'TELEGRAM_WEBHOOK_SECRET সেট করা হয়নি। ' +
           'Vercel-এর Environment Variables-এ নিজের বানানো গোপন লেখা বসিয়ে আবার deploy করুন, তারপর এই button চাপুন।');
       }
+      if (!logic.isValidSecretToken(cfg.webhookSecret)) {
+        return fail(res, 400, 'TELEGRAM_WEBHOOK_SECRET-এ ভুল চিহ্ন আছে। ' +
+          'Secret-এ শুধু ইংরেজি অক্ষর, সংখ্যা, - আর _ ব্যবহার করা যাবে, ' +
+          'space বা অন্য চিহ্ন নয়। Vercel-এ secret বদলে redeploy করে আবার চেষ্টা করুন।');
+      }
       const url = siteUrl(req) + '/api/telegram-webhook';
       await telegramCall(cfg, 'setWebhook', {
         url, secret_token: cfg.webhookSecret, allowed_updates: ['message']
       });
       return send(res, 200, { ok: true, url });
+    }
+    if (parts[0] === 'telegram' && parts[1] === 'webhook-off' && method === 'POST') {
+      const cfg = telegramConfig();
+      if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');
+      /* Turning the webhook off only stops the bot receiving messages
+         (no reply, no new connect). Reminder sending is separate
+         (cron -> sendMessage) and keeps working for connected
+         employees. Pending updates are kept, not dropped. */
+      await telegramCall(cfg, 'deleteWebhook', { drop_pending_updates: false });
+      return send(res, 200, { ok: true, webhookActive: false });
     }
     if (parts[0] === 'telegram' && parts[1] === 'test' && method === 'POST') {
       const cfg = telegramConfig();

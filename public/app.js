@@ -880,13 +880,34 @@ async function loadTelegramStatus() {
     box.innerHTML = '<b>Bot:</b> ' + esc(d.bot) +
       row('TELEGRAM_BOT_TOKEN', d.tokenSet) +
       row('CRON_SECRET', d.cronSecretSet) +
+      (d.cronSecretSet && d.cronSecretValid === false
+        ? '<div>⚠️ CRON_SECRET-এ space বা অন্য চিহ্ন আছে। শুধু ইংরেজি অক্ষর, সংখ্যা, - আর _ ব্যবহার করুন, Vercel-এ বদলে redeploy করুন।</div>' : '') +
       row('TELEGRAM_WEBHOOK_SECRET', d.webhookSecretSet) +
+      (d.webhookSecretSet && d.webhookSecretValid === false
+        ? '<div>⚠️ TELEGRAM_WEBHOOK_SECRET-এ ভুল চিহ্ন আছে। Secret-এ শুধু ইংরেজি অক্ষর, সংখ্যা, - আর _ ব্যবহার করা যাবে, space বা অন্য চিহ্ন নয়। Vercel-এ secret বদলে redeploy করে আবার চেষ্টা করুন।</div>' : '') +
       row('TELEGRAM_CHAT_ID', d.chatIdSet, true) +
+      (d.webhookActive
+        ? '<div>✅ <b>Webhook চালু আছে</b>' +
+          (d.webhookUrl ? ' (' + esc(d.webhookUrl) + ')' : '') + '। ' +
+          'Employee-রা Start দিলে bot উত্তর দেবে, connect-ও হবে।</div>'
+        : '<div>❌ <b>Webhook চালু হয়নি।</b> নিচের "Webhook চালু করুন" button চাপুন, ' +
+          'নাহলে Start দিলেও bot উত্তর দেবে না, connect-ও হবে না।</div>') +
+      (d.webhookError ? '<div>⚠️ ' + esc(d.webhookError) + '</div>' : '') +
+      (d.pendingUpdateCount
+        ? '<div>⏳ Telegram-এ ' + bnNum(d.pendingUpdateCount) +
+          'টা message জমে আছে, webhook ঠিকমতো চললে এগুলো পৌঁছে যাবে।</div>' : '') +
+      (d.lastErrorMessage
+        ? '<div>⚠️ Webhook-এর শেষ সমস্যা: ' + esc(d.lastErrorMessage) +
+          (d.lastErrorDate ? ' (' + esc(new Date(d.lastErrorDate).toLocaleString('bn-BD')) + ')' : '') +
+          '। সমস্যা থেকে গেলে "Webhook আবার চালু করুন" চাপুন।</div>' : '') +
       '<div>👥 Employee Telegram connected: ' + bnNum(connected) + ' / ' +
       bnNum(state.employees.length) + ' জন</div>' +
       (d.configured
         ? '<div>✅ Private Telegram reminder চালু আছে।</div>'
         : '<div>⚠️ এখনো চালু হয়নি: ' + esc(d.missing.join(', ')) + ' বসাতে হবে।</div>');
+    $('btnTelegramWebhook').textContent = d.webhookActive
+      ? '🔌 Webhook আবার চালু করুন' : '🔌 Webhook চালু করুন';
+    $('btnTelegramWebhookOff').classList.toggle('hidden', !d.webhookActive);
     $('chkGroupReminder').checked = !!d.groupReminder;
     const sel = $('telegramTestEmployee');
     const conn = state.employees.filter((e) => e.telegramChatId);
@@ -899,7 +920,21 @@ async function loadTelegramStatus() {
 async function telegramWebhookSetup() {
   try {
     const d = await api('/api/telegram/webhook-setup', { method: 'POST', body: '{}' });
-    toast('✅ Webhook চালু হয়েছে: ' + d.url);
+    toast('✅ Webhook চালু হয়েছে। এখন bot-এ Start দিলে উত্তর আসবে।');
+    await loadTelegramStatus();
+  } catch (err) { toast(err.message, true); }
+}
+async function telegramWebhookOff() {
+  const yes = await confirmModal(
+    'Webhook বন্ধ করলে bot আর কারো message পাবে না: Start দিলে উত্তর আসবে না, ' +
+    'নতুন employee connect-ও করতে পারবেন না। তবে যারা আগেই connect করেছেন, ' +
+    'তাদের কাছে পিকনিকের reminder cron থেকে আগের মতোই যেতেই থাকবে। ' +
+    'পরে চাইলে আবার চালু করা যাবে। বন্ধ করবেন?',
+    'হ্যাঁ, বন্ধ করুন');
+  if (!yes) return;
+  try {
+    await api('/api/telegram/webhook-off', { method: 'POST', body: '{}' });
+    toast('⏹️ Webhook বন্ধ হয়েছে। Reminder আগের মতোই যাবে, শুধু bot উত্তর/connect করবে না।');
     await loadTelegramStatus();
   } catch (err) { toast(err.message, true); }
 }
@@ -963,6 +998,7 @@ $('btnExport').addEventListener('click', exportExcel);
 $('btnTelegramTest').addEventListener('click', telegramTest);
 $('btnTelegramTestDm').addEventListener('click', telegramTestDm);
 $('btnTelegramWebhook').addEventListener('click', telegramWebhookSetup);
+$('btnTelegramWebhookOff').addEventListener('click', telegramWebhookOff);
 $('chkGroupReminder').addEventListener('change', telegramGroupToggle);
 $('btnCopyConnectLinks').addEventListener('click', copyAllConnectLinks);
 $('btnCopyTelegramInstructions').addEventListener('click', copyTelegramInstructions);

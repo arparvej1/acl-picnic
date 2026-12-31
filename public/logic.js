@@ -379,6 +379,39 @@
     if(!secret) return false;
     return String(authHeader||'')==='Bearer '+secret;
   }
+  /* Telegram setWebhook secret_token rules: 1-256 chars, only
+     A-Z a-z 0-9 _ - (no space or other symbols). Same safe charset
+     is recommended for CRON_SECRET. */
+  function isValidSecretToken(secret){
+    return typeof secret==='string' && /^[A-Za-z0-9_-]{1,256}$/.test(secret);
+  }
+  /* Summarize Telegram getWebhookInfo for the dashboard. Active only
+     when the webhook URL is exactly this site's /api/telegram-webhook.
+     Only host+path is exposed, never any token/secret. */
+  function webhookStatusFromInfo(info, expectedUrl){
+    var url = info && typeof info.url === 'string' ? info.url : '';
+    var hostPath = '';
+    if (url) {
+      try {
+        var u = new URL(url);
+        hostPath = u.host + u.pathname;
+      } catch (e) { hostPath = ''; }
+    }
+    var lastErrorDate = null;
+    if (info && info.last_error_date) {
+      var d = new Date(info.last_error_date * 1000);
+      if (!isNaN(d.getTime())) lastErrorDate = d.toISOString();
+    }
+    return {
+      webhookActive: !!url && url === expectedUrl,
+      webhookUrl: hostPath,
+      pendingUpdateCount: (info && typeof info.pending_update_count === 'number')
+        ? info.pending_update_count : 0,
+      lastErrorMessage: (info && info.last_error_message)
+        ? String(info.last_error_message).slice(0, 300) : '',
+      lastErrorDate: lastErrorDate
+    };
+  }
 
   /* --- Dashboard routes: every section has its own URL --- */
   var DASHBOARD_SECTIONS = ['overview', 'picnics', 'employees', 'excel', 'telegram'];
@@ -446,6 +479,8 @@
     escapeTelegramHtml: escapeTelegramHtml,
     formatTelegramMessage: formatTelegramMessage,
     isCronAuthorized: isCronAuthorized,
+    isValidSecretToken: isValidSecretToken,
+    webhookStatusFromInfo: webhookStatusFromInfo,
     DASHBOARD_SECTIONS: DASHBOARD_SECTIONS,
     normalizePath: normalizePath,
     dashboardSectionFromPath: dashboardSectionFromPath,
