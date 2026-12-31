@@ -16,6 +16,16 @@ Excel import/export with preview, PDF printing, and per-event custom reminders.
   (name + designation + mobile), and notes. Events without a fixed date show
   "তারিখ দেওয়া হয়নি" (date not set yet). Includes live search and a
   print-friendly **PDF** export.
+- **Public picnic calendar (no login)** — a Bengali month calendar at the
+  top of the home page, visible to everyone. Picnic dates are green with
+  a dot (and a count badge when several share a day), today is ringed,
+  past picnics are muted. Previous/next month and "আজ" (today) buttons;
+  it opens on the current month, or jumps to the nearest upcoming
+  picnic's month when this month has none left. Clicking a date shows
+  that day's picnic(s) below — poster thumbnail, association, event,
+  date/time, venue, who is going — with a "বিস্তারিত দেখুন" link to the
+  picnic's `/picnic/<slug>` page. Dateless picnics stay in the card
+  list below the calendar.
 - **Unique SEO URL per picnic** — every event gets its own shareable page,
   e.g. `/picnic/narayanganj-electric-annual-picnic-2027`, server-rendered
   with title, meta description, Open Graph poster image, canonical URL and

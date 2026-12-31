@@ -220,12 +220,38 @@
   </section>
 
   <div id="publicSection">
+  <section class="calendar-card" aria-label="পিকনিক ক্যালেন্ডার">
+    <div class="calendar-head">
+      <h2>📅 পিকনিক ক্যালেন্ডার</h2>
+      <div class="calendar-nav">
+        <button id="calPrev" class="btn btn-small" type="button" aria-label="আগের মাস">‹ আগের মাস</button>
+        <button id="calToday" class="btn btn-small" type="button">আজ</button>
+        <button id="calNext" class="btn btn-small" type="button" aria-label="পরের মাস">পরের মাস ›</button>
+      </div>
+    </div>
+    <p class="hint calendar-hint">সবুজ তারিখে পিকনিক আছে — তারিখে click করলেই তথ্য আসবে, চাইলে বিস্তারিত page-এও যাওয়া যাবে। সবাই login ছাড়াই দেখতে পারবে।</p>
+    <h3 id="calTitle" class="calendar-title"></h3>
+    <div id="calendarGrid" class="calendar-grid" role="grid"></div>
+    <div class="calendar-legend">
+      <span><span class="legend-swatch legend-picnic"></span> পিকনিক আছে</span>
+      <span><span class="legend-swatch legend-today"></span> আজ</span>
+      <span><span class="legend-swatch legend-past"></span> হয়ে গেছে</span>
+    </div>
+    <div id="calendarInfo" class="calendar-info"></div>
+  </section>
   <section class="public-head">
     <h2>সব পিকনিক</h2>
     <input id="searchBox" type="search" placeholder="খুঁজুন: সমিতি, জায়গা, নাম…">
   </section>
   <div id="loading" class="hint">তালিকা লোড হচ্ছে…</div>
-  <div id="cardGrid" class="card-grid"></div>
+  <section id="upcomingSection" class="picnic-section">
+    <h3 id="upcomingTitle" class="picnic-section-title">🌳 সামনের পিকনিক</h3>
+    <div id="upcomingGrid" class="card-grid"></div>
+  </section>
+  <section id="pastSection" class="picnic-section hidden">
+    <h3 id="pastTitle" class="picnic-section-title picnic-section-past">🕘 হয়ে যাওয়া পিকনিক</h3>
+    <div id="pastGrid" class="card-grid"></div>
+  </section>
   <p id="emptyMsg" class="hint hidden">কোনো পিকনিক পাওয়া যায়নি।</p>
   </div>
 </main>

@@ -664,6 +664,104 @@
     return warnings;
   }
 
+  /* --- Public picnic calendar (home page, no login) --- */
+  var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  function isValidDateStr(v){
+    if(!DATE_RE.test(String(v||''))) return false;
+    var a=String(v).split('-').map(Number);
+    var d=new Date(Date.UTC(a[0],a[1]-1,a[2]));
+    return d.getUTCFullYear()===a[0]&&d.getUTCMonth()===a[1]-1&&d.getUTCDate()===a[2];
+  }
+  /* { 'YYYY-MM-DD': [picnic, ...] } — dateless/invalid-date picnics
+     are left out (they still show in the card list below). */
+  function picnicsByDate(picnics){
+    var map={};
+    (picnics||[]).forEach(function(p){
+      if(!p||!isValidDateStr(p.date)) return;
+      if(!map[p.date]) map[p.date]=[];
+      map[p.date].push(p);
+    });
+    Object.keys(map).forEach(function(k){
+      map[k].sort(function(a,b){
+        return String(a.time||'').localeCompare(String(b.time||'')) ||
+          String(a.code||'').localeCompare(String(b.code||''));
+      });
+    });
+    return map;
+  }
+  function addCalendarMonths(year, month, delta){
+    var total=(Number(year)*12+(Number(month)-1))+Number(delta||0);
+    return { year: Math.floor(total/12), month: (total%12)+1 };
+  }
+  /* Month grid, weeks starting Sunday (রবিবার). Cells outside the
+     month are null. Each cell: {date, day, weekday, picnics,
+     isToday, isPast}. todayStr is 'YYYY-MM-DD' (Asia/Dhaka). */
+  function calendarMonth(year, month, picnics, todayStr){
+    year=Number(year); month=Number(month);
+    var byDate=picnicsByDate(picnics);
+    var firstWeekday=new Date(Date.UTC(year,month-1,1)).getUTCDay();
+    var daysInMonth=new Date(Date.UTC(year,month,0)).getUTCDate();
+    var cells=[];
+    for(var i=0;i<firstWeekday;i++) cells.push(null);
+    for(var day=1;day<=daysInMonth;day++){
+      var date=year+'-'+pad(month)+'-'+pad(day);
+      cells.push({
+        date: date, day: day,
+        weekday: new Date(Date.UTC(year,month-1,day)).getUTCDay(),
+        picnics: byDate[date]||[],
+        isToday: date===todayStr,
+        isPast: !!todayStr && date<todayStr
+      });
+    }
+    while(cells.length%7!==0) cells.push(null);
+    var weeks=[];
+    for(var w=0;w<cells.length;w+=7) weeks.push(cells.slice(w,w+7));
+    return { year: year, month: month, weeks: weeks };
+  }
+  /* First month to show: current month when it still has a picnic
+     today-or-later; otherwise the nearest upcoming picnic's month
+     (so in late December the January picnics are what people see);
+     otherwise the current month. */
+  function initialCalendarMonth(picnics, todayStr){
+    var t=String(todayStr||'').split('-').map(Number);
+    var current={ year: t[0], month: t[1] };
+    var dates=Object.keys(picnicsByDate(picnics)).sort();
+    var upcoming=dates.filter(function(d){ return d>=todayStr; });
+    if(!upcoming.length) return current;
+    var next=upcoming[0].split('-').map(Number);
+    if(next[0]===current.year&&next[1]===current.month) return current;
+    /* Only jump forward when this month has nothing left. */
+    var thisMonthLeft=upcoming.some(function(d){
+      var a=d.split('-').map(Number);
+      return a[0]===current.year&&a[1]===current.month;
+    });
+    return thisMonthLeft?current:{ year: next[0], month: next[1] };
+  }
+  /* Nearest picnic date today-or-later, or '' when none. */
+  function nextPicnicDate(picnics, todayStr){
+    var dates=Object.keys(picnicsByDate(picnics)).sort();
+    for(var i=0;i<dates.length;i++) if(dates[i]>=todayStr) return dates[i];
+    return '';
+  }
+  /* Public home list order: upcoming (today included) first, nearest
+     date first; dateless next; past last, most recent past first.
+     todayStr is 'YYYY-MM-DD' (Asia/Dhaka). Admin list keeps its own
+     rule (dateless on top) and does not use this. */
+  function picnicTimeGroup(p, todayStr){
+    if(!p||!isValidDateStr(p.date)) return 1;
+    return p.date>=todayStr?0:2;
+  }
+  function sortPublicPicnics(picnics, todayStr){
+    return (picnics||[]).slice().sort(function(a,b){
+      var ga=picnicTimeGroup(a,todayStr), gb=picnicTimeGroup(b,todayStr);
+      if(ga!==gb) return ga-gb;
+      if(ga===0&&a.date!==b.date) return a.date<b.date?-1:1;
+      if(ga===2&&a.date!==b.date) return a.date>b.date?-1:1;
+      return String((a&&a.time)||'').localeCompare(String((b&&b.time)||'')) ||
+        String((a&&a.code)||'').localeCompare(String((b&&b.code)||''));
+    });
+  }
+
   return {
     PICNIC_FIELDS: PICNIC_FIELDS,
     EMPLOYEE_FIELDS: EMPLOYEE_FIELDS,
@@ -716,6 +814,14 @@
     dashboardSectionFromPath: dashboardSectionFromPath,
     isDashboardPath: isDashboardPath,
     dashboardPathForSection: dashboardPathForSection,
-    safeLoginNext: safeLoginNext
+    safeLoginNext: safeLoginNext,
+    isValidDateStr: isValidDateStr,
+    picnicsByDate: picnicsByDate,
+    addCalendarMonths: addCalendarMonths,
+    calendarMonth: calendarMonth,
+    initialCalendarMonth: initialCalendarMonth,
+    nextPicnicDate: nextPicnicDate,
+    picnicTimeGroup: picnicTimeGroup,
+    sortPublicPicnics: sortPublicPicnics
   };
 });

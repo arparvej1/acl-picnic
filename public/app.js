@@ -5,7 +5,8 @@ const state = { picnics: [], employees: [], admin: false, search: '',
   selectedSubs: new Set(), selectedEmps: new Set(), subscribersLoaded: false,
   inboxConversations: [], inboxSubscribers: [], inboxAdmin: null,
   inboxSearch: '', inboxSelected: '', inboxMessages: [], inboxSender: null,
-  inboxUnread: 0, inboxAdminPickerOpen: false };
+  inboxUnread: 0, inboxAdminPickerOpen: false,
+  calYear: null, calMonth: null, calSelectedDate: '' };
 const $ = (id) => document.getElementById(id);
 const BN_DAYS = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
 const BN_MONTHS = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই',
@@ -111,11 +112,21 @@ function matchesSearch(p) {
 }
 
 function renderCards() {
-  const list = sortDated(state.picnics).filter(matchesSearch);
+  const today = L.dhakaParts(new Date()).date;
+  const list = L.sortPublicPicnics(state.picnics, today).filter(matchesSearch);
+  const upcoming = list.filter((p) => L.picnicTimeGroup(p, today) !== 2);
+  const past = list.filter((p) => L.picnicTimeGroup(p, today) === 2);
   $('emptyMsg').classList.toggle('hidden', list.length > 0);
-  $('cardGrid').innerHTML = list.map((p) => {
+  $('upcomingSection').classList.toggle('hidden', !upcoming.length);
+  $('pastSection').classList.toggle('hidden', !past.length);
+  $('upcomingTitle').textContent = '🌳 সামনের পিকনিক (' + bnNum(upcoming.length) + 'টি)';
+  $('pastTitle').textContent = '🕘 হয়ে যাওয়া পিকনিক (' + bnNum(past.length) + 'টি)';
+  const cardHtml = (p) => {
+    const isPast = L.picnicTimeGroup(p, today) === 2;
     const dateBadge = p.date
-      ? '<span class="badge badge-date">📅 ' + esc(formatDateBn(p.date)) + '</span>'
+      ? '<span class="badge ' + (isPast ? 'badge-past' : 'badge-date') + '">📅 ' +
+        esc(formatDateBn(p.date)) + '</span>' +
+        (isPast ? ' <span class="badge badge-past">হয়ে গেছে</span>' : '')
       : '<span class="badge badge-nodate">তারিখ দেওয়া হয়নি</span>';
     const attendees = (p.attendees || []).length
       ? '<div class="attendees"><h4>কে কে যাবে (' + bnNum(p.attendees.length) + ' জন)</h4><ul>' +
@@ -126,7 +137,7 @@ function renderCards() {
       : '';
     const url = picnicUrl(p);
     const images = imagesOf(p);
-    return '<article class="card">' +
+    return '<article class="card' + (isPast ? ' card-past' : '') + '">' +
       (images.length
         ? '<div class="poster-wrap">' +
           (url ? '<a class="poster-link" href="' + esc(url) + '">' : '') +
@@ -149,10 +160,101 @@ function renderCards() {
         '<button class="btn btn-small" data-share-picnic="' + esc(p.code) +
         '" type="button">🔗 Link Copy</button></div>' : '') +
       '</div></article>';
-  }).join('');
+  };
+  $('upcomingGrid').innerHTML = upcoming.map(cardHtml).join('');
+  $('pastGrid').innerHTML = past.map(cardHtml).join('');
   document.querySelectorAll('[data-share-picnic]').forEach((b) =>
     b.addEventListener('click', () =>
       sharePicnicLink(state.picnics.find((x) => x.code === b.dataset.sharePicnic))));
+}
+
+/* ---------- Public picnic calendar (home page, no login) ---------- */
+function ensureCalendarState() {
+  if (state.calYear) return;
+  const today = L.dhakaParts(new Date()).date;
+  const init = L.initialCalendarMonth(state.picnics, today);
+  state.calYear = init.year;
+  state.calMonth = init.month;
+  state.calSelectedDate = L.nextPicnicDate(state.picnics, today) || today;
+}
+function renderCalendarInfo() {
+  const box = $('calendarInfo');
+  if (!box) return;
+  const date = state.calSelectedDate;
+  const list = (L.picnicsByDate(state.picnics)[date] || []);
+  if (!date) { box.innerHTML = ''; return; }
+  if (!list.length) {
+    box.innerHTML = '<p class="hint">📅 ' + esc(formatDateBn(date)) +
+      ' — এই তারিখে কোনো পিকনিক নেই। সবুজ তারিখে click করুন।</p>';
+    return;
+  }
+  box.innerHTML = '<h4>📅 ' + esc(formatDateBn(date)) +
+    (list.length > 1 ? ' — ' + bnNum(list.length) + 'টি পিকনিক' : '') + '</h4>' +
+    list.map((p) => {
+      const url = picnicUrl(p);
+      const images = imagesOf(p);
+      const attendees = p.attendees || [];
+      return '<div class="calendar-info-item">' +
+        (images.length ? '<img class="calendar-thumb" src="' + esc(images[0]) +
+          '" alt="পোস্টার" loading="lazy">' : '') +
+        '<div class="calendar-info-main">' +
+        '<div class="assoc">' + esc(p.association) + '</div>' +
+        '<div class="calendar-info-event">' + esc(p.event || 'বনভোজন') + '</div>' +
+        '<div class="meta">📅 ' + esc(formatDateBn(p.date)) +
+        (p.time ? ' · 🕗 ' + esc(formatTimeBn(p.time)) : '') + '</div>' +
+        (p.venue ? '<div class="meta"><b>স্থান:</b> ' + esc(p.venue) +
+          (p.address ? ', ' + esc(p.address) : '') + '</div>' : '') +
+        (attendees.length
+          ? '<div class="meta">👥 যাবে (' + bnNum(attendees.length) + ' জন): ' +
+            attendees.map((a) => esc(a.name)).join(', ') + '</div>'
+          : '<div class="meta">👥 কে কে যাবে এখনো ঠিক হয়নি</div>') +
+        (url ? '<div class="card-actions"><a class="btn btn-primary btn-small" href="' +
+          esc(url) + '">বিস্তারিত দেখুন →</a></div>' : '') +
+        '</div></div>';
+    }).join('');
+}
+function renderCalendar() {
+  const grid = $('calendarGrid');
+  if (!grid) return;
+  ensureCalendarState();
+  const today = L.dhakaParts(new Date()).date;
+  const cal = L.calendarMonth(state.calYear, state.calMonth, state.picnics, today);
+  $('calTitle').textContent = BN_MONTHS[state.calMonth - 1] + ' ' + bnNum(state.calYear);
+  const head = BN_DAYS.map((d) =>
+    '<div class="calendar-weekday" role="columnheader">' + esc(d.replace('বার', '')) + '</div>').join('');
+  const cells = cal.weeks.flat().map((cell) => {
+    if (!cell) return '<div class="calendar-cell calendar-empty"></div>';
+    const has = cell.picnics.length > 0;
+    const cls = ['calendar-cell',
+      has ? 'has-picnic' : '',
+      has && cell.isPast ? 'picnic-past' : '',
+      cell.isToday ? 'is-today' : '',
+      cell.date === state.calSelectedDate ? 'is-selected' : ''].filter(Boolean).join(' ');
+    const chip = has
+      ? '<span class="calendar-chip">' + esc(cell.picnics[0].association || cell.picnics[0].event || 'পিকনিক') + '</span>' +
+        (cell.picnics.length > 1
+          ? '<span class="calendar-count">+' + bnNum(cell.picnics.length - 1) + '</span>' : '')
+      : '';
+    return '<button type="button" role="gridcell" class="' + cls + '" data-cal-date="' +
+      esc(cell.date) + '" aria-label="' + esc(formatDateBn(cell.date)) +
+      (has ? ', ' + bnNum(cell.picnics.length) + 'টি পিকনিক' : '') + '">' +
+      '<span class="calendar-day">' + bnNum(cell.day) + '</span>' +
+      (has ? '<span class="calendar-dot"></span>' : '') + chip + '</button>';
+  }).join('');
+  grid.innerHTML = head + cells;
+  grid.querySelectorAll('[data-cal-date]').forEach((b) =>
+    b.addEventListener('click', () => {
+      state.calSelectedDate = b.dataset.calDate;
+      renderCalendar();
+    }));
+  renderCalendarInfo();
+}
+function moveCalendarMonth(delta) {
+  ensureCalendarState();
+  const next = L.addCalendarMonths(state.calYear, state.calMonth, delta);
+  state.calYear = next.year;
+  state.calMonth = next.month;
+  renderCalendar();
 }
 
 function renderAdminPicnics() {
@@ -304,6 +406,7 @@ function renderAll() {
     : onDashboard ? DASHBOARD_TITLES[section]
     : 'ACL Picnic — বনভোজন ও মিলন মেলার তালিকা';
   renderCards();
+  renderCalendar();
   if (state.admin && onDashboard) { renderAdminPicnics(); renderAdminEmployees(); }
 }
 
@@ -1703,6 +1806,16 @@ $('importFile').addEventListener('change', (e) => {
   e.target.value = '';
 });
 $('searchBox').addEventListener('input', (e) => { state.search = e.target.value.trim(); renderCards(); });
+$('calPrev').addEventListener('click', () => moveCalendarMonth(-1));
+$('calNext').addEventListener('click', () => moveCalendarMonth(1));
+$('calToday').addEventListener('click', () => {
+  const today = L.dhakaParts(new Date()).date;
+  const [y, m] = today.split('-').map(Number);
+  state.calYear = y;
+  state.calMonth = m;
+  state.calSelectedDate = today;
+  renderCalendar();
+});
 /* Dashboard tab/overview links change the URL without reloading;
    modifier-click / middle-click still opens the real link normally. */
 document.addEventListener('click', (e) => {
