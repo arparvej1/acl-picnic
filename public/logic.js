@@ -7,7 +7,7 @@
 
   var PICNIC_FIELDS = ['slug', 'association', 'event', 'date', 'time', 'venue', 'address',
     'chiefGuest', 'posterLinks', 'attendeeCodes', 'reminders', 'note'];
-  var EMPLOYEE_FIELDS = ['name', 'mobile', 'designation', 'telegramChatId'];
+  var EMPLOYEE_FIELDS = ['name', 'mobile', 'designation', 'telegramChatId', 'telegramUsernameExpected'];
   var ARRAY_FIELDS = { attendeeCodes: true, reminders: true, posterLinks: true };
 
   function isBlank(v) {
@@ -420,6 +420,15 @@
   function isValidTelegramChatId(v){
     return /^-?\d+$/.test(String(v===undefined||v===null?'':v).trim());
   }
+  /* Expected Telegram username set by admin on the employee record.
+     Stored normalized (no @, lowercase); when that username messages
+     the bot, the employee auto-connects. */
+  function normalizeTelegramUsername(v){
+    return String(v===undefined||v===null?'':v).trim().replace(/^@+/,'').toLowerCase();
+  }
+  function isValidTelegramUsername(v){
+    return /^[a-z0-9_]{5,32}$/.test(normalizeTelegramUsername(v));
+  }
   /* Bangladesh mobile -> 01XXXXXXXXX, or '' when not recognizable.
      Accepts +8801..., 8801..., 01..., spaces/dashes, Bengali digits. */
   function normalizeBdMobile(v){
@@ -688,6 +697,8 @@
     telegramInstructionsMessage: telegramInstructionsMessage,
     telegramAllConnectLinksMessage: telegramAllConnectLinksMessage,
     isValidTelegramChatId: isValidTelegramChatId,
+    normalizeTelegramUsername: normalizeTelegramUsername,
+    isValidTelegramUsername: isValidTelegramUsername,
     normalizeBdMobile: normalizeBdMobile,
     escapeTelegramHtml: escapeTelegramHtml,
     formatTelegramMessage: formatTelegramMessage,

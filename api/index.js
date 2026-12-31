@@ -126,6 +126,13 @@ function normalizePicnicImportRow(row) {
   return out;
 }
 function normalizeEmployeeImportRow(row) {
+  const rawUser = str(row.telegramUsernameExpected !== undefined
+    ? row.telegramUsernameExpected : row.telegramUsername);
+  if (rawUser && rawUser.toUpperCase() !== 'CLEAR' &&
+      !logic.isValidTelegramUsername(rawUser)) {
+    throw new Error(str(row.code) + ' row-এর Telegram Username ঠিক নেই: "' + rawUser +
+      '"। @ ছাড়া ৫-৩২ অক্ষর, শুধু ইংরেজি অক্ষর, সংখ্যা আর _ হবে।');
+  }
   const rawTg = str(row.telegramChatId);
   if (rawTg && rawTg.toUpperCase() !== 'CLEAR' && !logic.isValidTelegramChatId(rawTg)) {
     throw new Error(str(row.code) + ' row-এর Telegram Chat ID ঠিক নেই: "' + rawTg +
@@ -136,7 +143,9 @@ function normalizeEmployeeImportRow(row) {
     name: str(row.name),
     mobile: str(row.mobile),
     designation: str(row.designation),
-    telegramChatId: rawTg.toUpperCase() === 'CLEAR' ? 'CLEAR' : rawTg
+    telegramChatId: rawTg.toUpperCase() === 'CLEAR' ? 'CLEAR' : rawTg,
+    telegramUsernameExpected: rawUser.toUpperCase() === 'CLEAR' ? 'CLEAR'
+      : logic.normalizeTelegramUsername(rawUser)
   };
   if (!out.name && (str(row.association) || str(row.event))) {
     throw new Error(out.code + ' row-টা পিকনিকের তথ্য মনে হচ্ছে (Association/Event আছে, ' +
@@ -145,6 +154,94 @@ function normalizeEmployeeImportRow(row) {
   return out;
 }
 
+
+
+/* Expected Telegram username (admin-set on employee): normalized
+   no-@ lowercase. Duplicate across employees is rejected so a bot
+   message can never match two employees. */
+function expectedUsernameInput(body) {
+  const has = body && (Object.prototype.hasOwnProperty.call(body, 'telegramUsernameExpected') ||
+    Object.prototype.hasOwnProperty.call(body, 'telegramUsername'));
+  if (!has) return { present: false, value: '' };
+  const raw = str(body.telegramUsernameExpected !== undefined
+    ? body.telegramUsernameExpected : body.telegramUsername);
+  if (!raw) return { present: true, value: '' };
+  if (raw.toUpperCase() === 'CLEAR') return { present: true, value: '' };
+  if (!logic.isValidTelegramUsername(raw)) {
+    const err = new Error('Telegram Username ঠিক নেই: "' + raw +
+      '"। @ ছাড়া ৫-৩২ অক্ষর, শুধু ইংরেজি অক্ষর, সংখ্যা আর _ হবে।');
+    err.statusCode = 400;
+    throw err;
+  }
+  return { present: true, value: logic.normalizeTelegramUsername(raw) };
+}
+async function assertExpectedUsernameAvailable(database, username, exceptCode, batch) {
+  if (!username) return;
+  const all = await database.collection('employees')
+    .find({}, { projection: { code: 1, name: 1, telegramUsernameExpected: 1 } }).toArray();
+  const clash = all.find((e) => e.code !== exceptCode &&
+    logic.normalizeTelegramUsername(e.telegramUsernameExpected) === username) ||
+    (batch || []).find((e) => e.code !== exceptCode &&
+      logic.normalizeTelegramUsername(e.telegramUsernameExpected) === username);
+  if (clash) {
+    const err = new Error('Telegram Username @' + username + ' আগেই ' +
+      (clash.name ? clash.name + ' (' + clash.code + ')' : clash.code) +
+      '-এর জন্য বসানো আছে। এক username দুজন employee-র জন্য দেওয়া যাবে না।');
+    err.statusCode = 409;
+    throw err;
+  }
+}
+/* Link an employee to a subscriber record (username match): employee
+   gets chat id, subscriber gets employeeCode. Clears stale pointers
+   like manual linking. Returns true when newly/changed connected. */
+async function linkEmployeeToSubscriber(database, employee, subscriber, linkedBy) {
+  const chatId = String(subscriber.telegramChatId);
+  const now = new Date();
+  const already = String(employee.telegramChatId || '') === chatId &&
+    subscriber.employeeCode === employee.code;
+  if (already) return false;
+  await database.collection('employees').updateMany(
+    { telegramChatId: chatId, code: { $ne: employee.code } },
+    { $set: { telegramChatId: '', telegramUsername: '',
+      telegramConnectedAt: null, updatedAt: now } });
+  if (employee.telegramChatId && String(employee.telegramChatId) !== chatId) {
+    await database.collection('subscribers').updateOne(
+      { telegramChatId: String(employee.telegramChatId), employeeCode: employee.code },
+      { $set: { employeeCode: '', updatedAt: now } });
+  }
+  if (subscriber.employeeCode && subscriber.employeeCode !== employee.code) {
+    await database.collection('employees').updateOne(
+      { code: subscriber.employeeCode, telegramChatId: chatId },
+      { $set: { telegramChatId: '', telegramUsername: '',
+        telegramConnectedAt: null, updatedAt: now } });
+  }
+  await database.collection('employees').updateOne({ code: employee.code },
+    { $set: { telegramChatId: chatId,
+      telegramUsername: str(subscriber.telegramUsername),
+      telegramConnectedAt: now, updatedAt: now } });
+  const subSet = { employeeCode: employee.code, linkedBy, linkedAt: now, updatedAt: now };
+  if (!str(subscriber.mobile) && str(employee.mobile)) subSet.mobile = str(employee.mobile);
+  await database.collection('subscribers').updateOne(
+    { telegramChatId: chatId }, { $set: subSet });
+  employee.telegramChatId = chatId;
+  employee.telegramUsername = str(subscriber.telegramUsername);
+  return true;
+}
+/* On employee save with an expected username: if that username has
+   already started the bot, link immediately. Returns status for toast:
+   'connected' | 'waiting' | 'conflict' | '' (no username). */
+async function linkExpectedUsernameOnSave(database, employee) {
+  const username = logic.normalizeTelegramUsername(employee.telegramUsernameExpected);
+  if (!username) return '';
+  const subs = await database.collection('subscribers')
+    .find({}, { projection: { _id: 0 } }).toArray();
+  const matches = subs.filter((x) =>
+    logic.normalizeTelegramUsername(x.telegramUsername) === username);
+  if (matches.length !== 1) return matches.length ? 'conflict' : 'waiting';
+  if (matches[0].employeeCode && matches[0].employeeCode !== employee.code) return 'conflict';
+  await linkEmployeeToSubscriber(database, employee, matches[0], 'username-expected');
+  return 'connected';
+}
 
 /* --- SEO slug helpers --- */
 async function allPicnics(database) {
@@ -258,16 +355,20 @@ function claudeAuth(req) {
 }
 function claudeEmployee(e) {
   return { code: e.code, name: e.name, mobile: e.mobile,
-    designation: e.designation, telegramConnected: !!e.telegramChatId };
+    designation: e.designation, telegramConnected: !!e.telegramChatId,
+    telegramUsername: e.telegramUsernameExpected || '' };
 }
 async function claudeList(database) {
   const data = await listData(database, false);
   const raw = await database.collection('employees')
-    .find({}, { projection: { code: 1, telegramChatId: 1 } }).toArray();
+    .find({}, { projection: { code: 1, telegramChatId: 1, telegramUsernameExpected: 1 } }).toArray();
   const connected = {};
-  raw.forEach((e) => { connected[e.code] = !!e.telegramChatId; });
+  const expected = {};
+  raw.forEach((e) => { connected[e.code] = !!e.telegramChatId;
+    expected[e.code] = e.telegramUsernameExpected || ''; });
   data.employees = data.employees.map((e) =>
-    Object.assign({}, e, { telegramConnected: !!connected[e.code] }));
+    Object.assign({}, e, { telegramConnected: !!connected[e.code],
+      telegramUsername: expected[e.code] || '' }));
   data.picnics.forEach((p) => {
     p.attendees = (p.attendees || []).map((a) =>
       Object.assign({}, a, { telegramConnected: !!connected[a.code] }));
@@ -369,8 +470,15 @@ async function claudeUpsertEmployee(database, code, body) {
     if (v.toUpperCase() === 'CLEAR') return '';
     return v || (existing ? (existing[k] || '') : '');
   };
+  const userIn = expectedUsernameInput(body);
   const doc = { name: pick('name'), mobile: pick('mobile'),
-    designation: pick('designation') };
+    designation: pick('designation'),
+    telegramUsernameExpected: userIn.present
+      ? (userIn.value || (str(body.telegramUsernameExpected !== undefined
+          ? body.telegramUsernameExpected : body.telegramUsername)
+          ? '' : (existing ? (existing.telegramUsernameExpected || '') : '')))
+      : (existing ? (existing.telegramUsernameExpected || '') : '') };
+  await assertExpectedUsernameAvailable(database, doc.telegramUsernameExpected, code);
   if (!doc.name) {
     const err = new Error('Employee-র নাম দিতে হবে।');
     err.statusCode = 400;
@@ -380,8 +488,10 @@ async function claudeUpsertEmployee(database, code, body) {
     $set: Object.assign({}, doc, { updatedAt: new Date() }),
     $setOnInsert: { code, telegramChatId: '', createdAt: new Date() }
   }, { upsert: true });
-  const saved = await database.collection('employees').findOne({ code });
-  return { employee: claudeEmployee(saved), created: !existing };
+  let saved = await database.collection('employees').findOne({ code });
+  const linkStatus = await linkExpectedUsernameOnSave(database, saved);
+  saved = await database.collection('employees').findOne({ code });
+  return { employee: claudeEmployee(saved), created: !existing, linkStatus };
 }
 
 /* --- Telegram reminders (@aclelectrical_bot) --- */
@@ -596,6 +706,7 @@ async function upsertSubscriber(database, msg, chat, extra) {
     .findOne({ telegramChatId: String(chat.id) });
 }
 async function connectEmployeeTelegram(database, cfg, employee, msg, chat) {
+  const alreadyThisChat = String(employee.telegramChatId || '') === String(chat.id);
   const wasConnectedElsewhere = employee.telegramChatId &&
     String(employee.telegramChatId) !== String(chat.id);
   await database.collection('employees').updateOne({ code: employee.code }, {
@@ -606,6 +717,7 @@ async function connectEmployeeTelegram(database, cfg, employee, msg, chat) {
       updatedAt: new Date()
     }
   });
+  if (alreadyThisChat) return false;
   await sendTelegram(cfg, '✅ ধন্যবাদ, <b>' + logic.escapeTelegramHtml(employee.name) +
     '</b>' + (employee.designation
       ? ' (' + logic.escapeTelegramHtml(employee.designation) + ')' : '') +
@@ -614,6 +726,35 @@ async function connectEmployeeTelegram(database, cfg, employee, msg, chat) {
       ? ' আগের Telegram-এর বদলে এখন থেকে এই Telegram-এই reminder যাবে।' : '') +
     ' এখন থেকে যে পিকনিকে আপনি যাবেন, শুধু সেটার reminder-ই এখানে private message-এ পাবেন।',
     String(chat.id), { reply_markup: REMOVE_KEYBOARD }).catch(() => {});
+  return true;
+}
+/* Username-match auto-connect: admin set an expected Telegram
+   username on the employee; WHATEVER that user writes to the bot
+   (any text, media or command) connects them. Runs early for every
+   private message. Confirmation only when newly connected. */
+async function autoConnectByUsername(database, cfg, msg, chat) {
+  const username = logic.normalizeTelegramUsername(msg.from && msg.from.username);
+  if (!username) return null;
+  const all = await database.collection('employees')
+    .find({}, { projection: { _id: 0 } }).toArray();
+  const matches = all.filter((e) =>
+    logic.normalizeTelegramUsername(e.telegramUsernameExpected) === username);
+  if (matches.length !== 1) return null;
+  const employee = matches[0];
+  const subscriber = await upsertSubscriber(database, msg, chat,
+    { employeeCode: employee.code, source: 'username-expected' });
+  const newly = await linkEmployeeToSubscriber(database, employee, subscriber,
+    'username-expected');
+  if (newly) {
+    await sendTelegram(cfg, '✅ ধন্যবাদ, <b>' +
+      logic.escapeTelegramHtml(employee.name) + '</b>' +
+      (employee.designation
+        ? ' (' + logic.escapeTelegramHtml(employee.designation) + ')' : '') +
+      '! আপনার Telegram connect হয়েছে। এখন থেকে যে পিকনিকে আপনি যাবেন, ' +
+      'শুধু সেটার reminder-ই এখানে private message-এ পাবেন।',
+      String(chat.id), { reply_markup: REMOVE_KEYBOARD }).catch(() => {});
+  }
+  return { employee, newly };
 }
 function siteUrl(req) {
   if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, '');
@@ -933,14 +1074,35 @@ module.exports = async (req, res) => {
       if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
         return fail(res, 401, 'Webhook অনুমতি নেই।');
       }
+      /* Never answer a valid Telegram update with an error status:
+         Telegram retries and messages pile up as pending (live 400s).
+         Best effort inside, log without secrets, always ack 200. */
+      try {
       const body = await readBody(req);
       const msg = body.message || {};
       const chat = msg.chat || {};
       const text = str(msg.text);
-      // Only private chats register/connect.
-      if (chat.type !== 'private' || !chat.id) return send(res, 200, { ok: true });
       const database = await db();
       cfg = await effectiveTelegramConfig(database);
+      // Edited messages / button taps: still register the subscriber
+      // so admin can manually connect them later, then ack.
+      if (!body.message) {
+        const alt = body.edited_message || body.callback_query || null;
+        const altChat = (alt && (alt.chat || (alt.message && alt.message.chat))) || {};
+        if (alt && alt.from && altChat.type === 'private' && altChat.id) {
+          await upsertSubscriber(database, alt, altChat).catch(() => {});
+          await autoConnectByUsername(database, cfg, alt, altChat).catch(() => {});
+        }
+        return send(res, 200, { ok: true });
+      }
+      // Only private chats register/connect.
+      if (chat.type !== 'private' || !chat.id) return send(res, 200, { ok: true });
+      /* Whatever anyone writes (any text, media or command) they
+         become a subscriber first, so admin can later manually
+         connect them to an employee from the dashboard. Then the
+         username-match auto-connect runs, before every other flow. */
+      await upsertSubscriber(database, msg, chat);
+      const autoConnected = await autoConnectByUsername(database, cfg, msg, chat);
 
       // Shared mobile number: own contact only. Updates subscriber
       // profile; if it matches exactly one employee, that employee is
@@ -993,14 +1155,20 @@ module.exports = async (req, res) => {
           }
           // Unknown code: still register as public subscriber.
           await upsertSubscriber(database, msg, chat, { source: 'start' });
-          await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
-            { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
-          return send(res, 200, { ok: true, linked: false, subscriber: true });
+          if (!(autoConnected && autoConnected.newly)) {
+            await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
+              { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
+          }
+          return send(res, 200, { ok: true, linked: !!(autoConnected),
+            subscriber: true });
         }
         await upsertSubscriber(database, msg, chat, { source: 'start' });
-        await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
-          { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
-        return send(res, 200, { ok: true, subscriber: true });
+        if (!(autoConnected && autoConnected.newly)) {
+          await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
+            { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
+        }
+        return send(res, 200, { ok: true, subscriber: true,
+          linked: !!autoConnected });
       }
 
       // Name update flow: button asks, next plain text saves as name.
@@ -1116,6 +1284,11 @@ module.exports = async (req, res) => {
       await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
         { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
       return send(res, 200, { ok: true, subscriber: true });
+      } catch (e) {
+        console.error('telegram webhook error (acked 200)', {
+          message: String(e && e.message || e).slice(0, 300) });
+        return send(res, 200, { ok: true });
+      }
     }
 
     // Vercel Cron: GET /api/telegram-reminders with Authorization: Bearer CRON_SECRET
@@ -1289,13 +1462,18 @@ module.exports = async (req, res) => {
       if (str(body.telegramChatId) && !logic.isValidTelegramChatId(body.telegramChatId)) {
         return fail(res, 400, 'Telegram Chat ID ঠিক নেই। শুধু সংখ্যা হবে।');
       }
-      await database.collection('employees').insertOne({
+      const userIn = expectedUsernameInput(body);
+      await assertExpectedUsernameAvailable(database, userIn.value, code);
+      const newEmp = {
         code, name: str(body.name), mobile: str(body.mobile),
         designation: str(body.designation),
         telegramChatId: str(body.telegramChatId),
+        telegramUsernameExpected: userIn.value,
         createdAt: new Date(), updatedAt: new Date()
-      });
-      return send(res, 200, { ok: true, code });
+      };
+      await database.collection('employees').insertOne(newEmp);
+      const linkStatus = await linkExpectedUsernameOnSave(database, newEmp);
+      return send(res, 200, { ok: true, code, linkStatus });
     }
     if (parts[0] === 'employees' && method === 'PUT' && parts.length === 2) {
       const code = cleanCode(decodeURIComponent(parts[1]), 'Employee Code');
@@ -1304,13 +1482,22 @@ module.exports = async (req, res) => {
       if (str(body.telegramChatId) && !logic.isValidTelegramChatId(body.telegramChatId)) {
         return fail(res, 400, 'Telegram Chat ID ঠিক নেই। শুধু সংখ্যা হবে।');
       }
+      const existingEmp = await database.collection('employees').findOne({ code });
+      if (!existingEmp) return fail(res, 404, 'এই employee-কে পাওয়া যায়নি।');
+      const userIn = expectedUsernameInput(body);
+      const expectedUsername = userIn.present ? userIn.value
+        : (existingEmp.telegramUsernameExpected || '');
+      await assertExpectedUsernameAvailable(database, expectedUsername, code);
       const r = await database.collection('employees').updateOne({ code }, {
         $set: { name: str(body.name), mobile: str(body.mobile),
           designation: str(body.designation),
-          telegramChatId: str(body.telegramChatId), updatedAt: new Date() }
+          telegramChatId: str(body.telegramChatId),
+          telegramUsernameExpected: expectedUsername, updatedAt: new Date() }
       });
       if (!r.matchedCount) return fail(res, 404, 'এই employee-কে পাওয়া যায়নি।');
-      return send(res, 200, { ok: true, code });
+      const savedEmp = await database.collection('employees').findOne({ code });
+      const linkStatus = await linkExpectedUsernameOnSave(database, savedEmp);
+      return send(res, 200, { ok: true, code, linkStatus });
     }
     if (parts[0] === 'employees' && method === 'DELETE' && parts.length === 2) {
       const code = cleanCode(decodeURIComponent(parts[1]), 'Employee Code');
@@ -1346,16 +1533,31 @@ module.exports = async (req, res) => {
           preparedPicnics.push({ row, existing, merged });
         }
       }
+      const preparedEmployees = [];
       for (const raw of employeeRows) {
         const row = normalizeEmployeeImportRow(raw);
         const existing = await database.collection('employees').findOne({ code: row.code });
         const merged = logic.mergeFields(existing, row, logic.EMPLOYEE_FIELDS);
+        merged.telegramUsernameExpected =
+          logic.normalizeTelegramUsername(merged.telegramUsernameExpected);
         if (!merged.name) throw new Error('Employee ' + row.code + '-এর নাম নেই।');
-        await database.collection('employees').updateOne({ code: row.code }, {
-          $set: Object.assign(merged, { updatedAt: new Date() }),
-          $setOnInsert: { code: row.code, createdAt: new Date() }
+        await assertExpectedUsernameAvailable(database,
+          merged.telegramUsernameExpected, row.code,
+          preparedEmployees.map((x) => Object.assign({ code: x.row.code }, x.merged)));
+        preparedEmployees.push({ row, existing, merged });
+      }
+      let employeesLinked = 0;
+      for (const prep of preparedEmployees) {
+        await database.collection('employees').updateOne({ code: prep.row.code }, {
+          $set: Object.assign(prep.merged, { updatedAt: new Date() }),
+          $setOnInsert: { code: prep.row.code, createdAt: new Date() }
         }, { upsert: true });
-        if (existing) employeesUpdated++; else employeesNew++;
+        const savedEmp = await database.collection('employees')
+          .findOne({ code: prep.row.code });
+        if (await linkExpectedUsernameOnSave(database, savedEmp) === 'connected') {
+          employeesLinked++;
+        }
+        if (prep.existing) employeesUpdated++; else employeesNew++;
       }
       for (const prep of preparedPicnics) {
         const row = prep.row;
@@ -1367,7 +1569,7 @@ module.exports = async (req, res) => {
         }, { upsert: true });
         if (existing) picnicsUpdated++; else picnicsNew++;
       }
-      return send(res, 200, { ok: true, picnicsNew, picnicsUpdated, employeesNew, employeesUpdated });
+      return send(res, 200, { ok: true, picnicsNew, picnicsUpdated, employeesNew, employeesUpdated, employeesLinked });
     }
 
 

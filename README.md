@@ -133,7 +133,8 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
   job per hour a reminder message can arrive up to about an hour after the
   set time; the `reminderLog` dedupe prevents repeats at later checks.
 - **Public subscribers & notices:** the bot is not only for picnics.
-  Anyone who presses Start registers immediately as a subscriber with
+  Anyone who writes anything to the bot (any text, media or command,
+  not only Start) registers immediately as a subscriber with
   their Telegram username/display name — no approval, and name/mobile
   are optional profile extras they can add later from the bot's buttons
   (✍️ নাম দিন / 📱 Mobile Number Share করুন). Employees who connect are
@@ -153,7 +154,13 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
   (subscriber already linked to another employee) conflicts and a
   mobile-number mismatch are warned about before confirming, and the
   link can be removed again ("Connect বাদ দিন"). After linking, the
-  employee counts as Telegram-connected everywhere.
+  employee counts as Telegram-connected everywhere. The admin can
+  also set an expected **Telegram Username** on the employee record
+  (Employee edit, or the Excel `Telegram Username` column): whatever
+  that username then writes to the bot auto-connects the employee
+  (confirmation only when newly connected), and if that username is
+  already a subscriber, saving links them immediately. Duplicate
+  expected usernames across employees are rejected.
 - **Bot inbox:** free-text or media (photo/file/sticker/voice/…) sent to
   the bot outside the name/mobile flows is saved to `inboxMessages`,
   acknowledged in Bengali, and alerted to the admin's personal Telegram
@@ -227,7 +234,7 @@ The workbook has two sheets. A ready-to-try fictional example is in
 `Code, Slug, Association, Event, Date, Time, Venue, Address, Chief Guest, Poster Link, Attendee Codes, Reminders, Note`
 
 **Employees** columns:
-`Code, Name, Mobile, Designation, Telegram Chat ID` (last one optional; normally filled by the connect link, blank preserves, `CLEAR` disconnects)
+`Code, Name, Mobile, Designation, Telegram Username, Telegram Chat ID` (last two optional; username auto-connects on any bot message, chat ID normally filled by connecting, blank preserves, `CLEAR` clears)
 
 Rules:
 

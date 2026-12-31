@@ -25,7 +25,7 @@ const FIELD_LABELS = {
   slug: 'SEO URL (Slug)', association: 'সমিতি', event: 'অনুষ্ঠান', date: 'তারিখ', time: 'সময়', venue: 'স্থান',
   address: 'ঠিকানা', chiefGuest: 'প্রধান অতিথি', posterLink: 'ছবি (Poster Link)', posterLinks: 'ছবি (Poster Link)',
   attendeeCodes: 'কে কে যাবে', reminders: 'Reminder', note: 'Note',
-  name: 'নাম', mobile: 'মোবাইল', designation: 'পদবী', telegramChatId: 'Telegram Chat ID'
+  name: 'নাম', mobile: 'মোবাইল', designation: 'পদবী', telegramChatId: 'Telegram Chat ID', telegramUsernameExpected: 'Telegram Username'
 };
 
 function bnNum(s) { return String(s).replace(/[0-9]/g, (d) => BN_DIGITS[Number(d)]); }
@@ -190,7 +190,9 @@ function renderAdminEmployees() {
       '<div class="sub">' + esc(e.designation || '') + (e.mobile ? ' · ' + esc(bnNum(e.mobile)) : '') + '</div>' +
       '<div class="sub">' + (e.telegramChatId
         ? '✅ Telegram connected' + (e.telegramUsername ? ' (@' + esc(e.telegramUsername) + ')' : '')
-        : '❌ Telegram connect হয়নি') + '</div></div>' +
+        : '❌ Telegram connect হয়নি' + (e.telegramUsernameExpected
+          ? ' · Username বসানো আছে: @' + esc(e.telegramUsernameExpected) +
+            ' (bot-এ কিছু লিখলেই connect হবে)' : '')) + '</div></div>' +
       '<div class="row-actions">' +
       '<button class="btn btn-small" data-connect-emp="' + esc(e.code) + '" type="button">💬 Connect Message Copy</button>' +
       '<button class="btn btn-small" data-edit-emp="' + esc(e.code) + '" type="button">Edit</button>' +
@@ -598,21 +600,31 @@ function openEmployeeForm(e) {
     '<div class="field"><label>নাম</label><input type="text" id="eName" value="' + esc(e.name) + '"></div>' +
     '<div class="field"><label>মোবাইল নম্বর</label><input type="text" id="eMobile" value="' + esc(e.mobile) + '"></div>' +
     '<div class="field"><label>পদবী</label><input type="text" id="eDesignation" value="' + esc(e.designation) + '"></div>' +
+    '<div class="field"><label>Telegram Username (@ ছাড়া) — বসালে ওই username bot-এ যা-ই লিখুক, নিজে থেকে connect হয়ে যাবে</label>' +
+    '<input type="text" id="eTelegramUsername" value="' + esc(e.telegramUsernameExpected || '') + '" placeholder="যেমন: ripon123"></div>' +
     '<div class="field"><label>Telegram Chat ID (connect link দিয়ে নিজে থেকে বসে, হাতে বদলানোও যাবে)</label>' +
     '<input type="text" id="eTelegram" value="' + esc(e.telegramChatId || '') + '"></div>' +
     '<div class="modal-actions"><button class="btn" id="eCancel" type="button">বাতিল</button>' +
     '<button class="btn btn-primary" id="eSave" type="button">Save করুন</button></div>');
   $('eCancel').addEventListener('click', closeModal);
   $('eSave').addEventListener('click', async () => {
-    const body = { name: $('eName').value, mobile: $('eMobile').value, designation: $('eDesignation').value, telegramChatId: $('eTelegram').value.trim() };
+    const body = { name: $('eName').value, mobile: $('eMobile').value, designation: $('eDesignation').value, telegramChatId: $('eTelegram').value.trim(), telegramUsernameExpected: $('eTelegramUsername').value.trim() };
     try {
+      let saved;
       if (isNew) {
         body.code = $('eCode').value.trim();
-        await api('/api/employees', { method: 'POST', body: JSON.stringify(body) });
-        toast('নতুন employee যোগ হয়েছে।');
+        saved = await api('/api/employees', { method: 'POST', body: JSON.stringify(body) });
       } else {
-        await api('/api/employees/' + encodeURIComponent(e.code), { method: 'PUT', body: JSON.stringify(body) });
-        toast('Employee update হয়েছে।');
+        saved = await api('/api/employees/' + encodeURIComponent(e.code), { method: 'PUT', body: JSON.stringify(body) });
+      }
+      if (saved && saved.linkStatus === 'connected') {
+        toast('✅ Employee save হয়েছে আর Telegram connect-ও হয়ে গেছে (username মিলে গেছে)।');
+      } else if (saved && saved.linkStatus === 'waiting') {
+        toast('Employee save হয়েছে। ওই username bot-এ Start বা যা-ই লিখলেই connect হয়ে যাবে।');
+      } else if (saved && saved.linkStatus === 'conflict') {
+        toast('Employee save হয়েছে, কিন্তু ওই username অন্য কারো সাথে connect করা আছে — Subscriber page থেকে manually দেখুন।', true);
+      } else {
+        toast(isNew ? 'নতুন employee যোগ হয়েছে।' : 'Employee update হয়েছে।');
       }
       closeModal();
       await loadData();
@@ -632,7 +644,7 @@ async function deleteEmployee(code) {
 /* ---------- Excel export / import ---------- */
 const PICNIC_COLUMNS = ['Code', 'Slug', 'Association', 'Event', 'Date', 'Time', 'Venue', 'Address',
   'Chief Guest', 'Poster Link', 'Attendee Codes', 'Reminders', 'Note'];
-const EMPLOYEE_COLUMNS = ['Code', 'Name', 'Mobile', 'Designation', 'Telegram Chat ID'];
+const EMPLOYEE_COLUMNS = ['Code', 'Name', 'Mobile', 'Designation', 'Telegram Username', 'Telegram Chat ID'];
 
 function exportExcel() {
   if (typeof XLSX === 'undefined') { toast('Excel library লোড হয়নি। Internet আছে কিনা দেখুন।', true); return; }
@@ -647,7 +659,9 @@ function exportExcel() {
   }));
   const employeeRows = state.employees.map((e) => ({
     'Code': e.code, 'Name': e.name || '', 'Mobile': e.mobile || '',
-    'Designation': e.designation || '', 'Telegram Chat ID': e.telegramChatId || ''
+    'Designation': e.designation || '',
+    'Telegram Username': e.telegramUsernameExpected || '',
+    'Telegram Chat ID': e.telegramChatId || ''
   }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,
@@ -690,6 +704,11 @@ function picnicRowFromExcel(r) {
   };
 }
 function employeeRowFromExcel(r) {
+  const tgUser = cellText(r['Telegram Username']);
+  if (tgUser && tgUser.toUpperCase() !== 'CLEAR' && !L.isValidTelegramUsername(tgUser)) {
+    throw new Error(cellText(r['Code']) + ' row-এর Telegram Username ঠিক নেই: "' + tgUser +
+      '"। @ ছাড়া ৫-৩২ অক্ষর হবে।');
+  }
   const tg = cellText(r['Telegram Chat ID']);
   if (tg && tg.toUpperCase() !== 'CLEAR' && !L.isValidTelegramChatId(tg)) {
     throw new Error(cellText(r['Code']) + ' row-এর Telegram Chat ID ঠিক নেই: "' + tg + '"।');
@@ -697,7 +716,9 @@ function employeeRowFromExcel(r) {
   return {
     code: cellText(r['Code']), name: cellText(r['Name']),
     mobile: cellText(r['Mobile']), designation: cellText(r['Designation']),
-    telegramChatId: tg.toUpperCase() === 'CLEAR' ? 'CLEAR' : tg
+    telegramChatId: tg.toUpperCase() === 'CLEAR' ? 'CLEAR' : tg,
+    telegramUsernameExpected: tgUser.toUpperCase() === 'CLEAR' ? 'CLEAR'
+      : L.normalizeTelegramUsername(tgUser)
   };
 }
 function displayValue(field, v) {
@@ -819,7 +840,8 @@ function showImportPreview(picnicRows, employeeRows) {
       });
       closeModal();
       toast('Import হয়েছে: পিকনিক নতুন ' + bnNum(data.picnicsNew) + ', update ' + bnNum(data.picnicsUpdated) +
-        '; employee নতুন ' + bnNum(data.employeesNew) + ', update ' + bnNum(data.employeesUpdated) + '।');
+        '; employee নতুন ' + bnNum(data.employeesNew) + ', update ' + bnNum(data.employeesUpdated) +
+        (data.employeesLinked ? '; username মিলে Telegram connect ' + bnNum(data.employeesLinked) + ' জন' : '') + '।');
       await loadData();
     } catch (err) { toast(err.message, true); }
   });
