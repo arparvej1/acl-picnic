@@ -388,10 +388,65 @@ async function claudeUpsertEmployee(database, code, body) {
 function telegramConfig() {
   return {
     token: process.env.TELEGRAM_BOT_TOKEN || '',
+    tokenSource: process.env.TELEGRAM_BOT_TOKEN ? 'env' : '',
+    botUsername: '',
     chatId: process.env.TELEGRAM_CHAT_ID || '',
     cronSecret: process.env.CRON_SECRET || '',
     webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET || ''
   };
+}
+/* Dashboard-set bot token: when BotFather revokes/replaces the token,
+   the owner (who may not have Vercel access) pastes the new token in
+   the dashboard instead of editing env vars. Stored AES-256-GCM
+   encrypted in the settings doc (key derived from SESSION_SECRET /
+   ADMIN_PASSWORD), never returned or logged; it overrides the env
+   token everywhere. Clearing it reverts to the env token. */
+function tokenCryptoKey() {
+  const base = secret();
+  if (!base) return null;
+  return crypto.createHash('sha256').update('acl-picnic-bot-token:' + base).digest();
+}
+function encryptBotToken(token, username) {
+  const key = tokenCryptoKey();
+  if (!key) throw new Error('Token save করা যাচ্ছে না: SESSION_SECRET/ADMIN_PASSWORD সেট করা নেই।');
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const data = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
+  return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'),
+    data: data.toString('base64'), username: username || '',
+    updatedAt: new Date() };
+}
+function decryptBotToken(enc) {
+  const key = tokenCryptoKey();
+  if (!key || !enc || !enc.iv || !enc.tag || !enc.data) return '';
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key,
+      Buffer.from(enc.iv, 'base64'));
+    decipher.setAuthTag(Buffer.from(enc.tag, 'base64'));
+    return Buffer.concat([decipher.update(Buffer.from(enc.data, 'base64')),
+      decipher.final()]).toString('utf8');
+  } catch (e) { return ''; }
+}
+/* Effective config for one request: dashboard token (if stored and
+   decryptable) wins over env. Fresh object per call, no shared
+   mutation, so concurrent requests cannot race. */
+async function effectiveTelegramConfig(database) {
+  const cfg = telegramConfig();
+  try {
+    const doc = await database.collection('settings').findOne({ _id: 'app' });
+    const enc = doc && doc.botTokenEnc;
+    if (enc) {
+      const token = decryptBotToken(enc);
+      if (token) {
+        cfg.token = token;
+        cfg.tokenSource = 'dashboard';
+        cfg.botUsername = enc.username || '';
+      } else {
+        cfg.dashboardTokenUnreadable = true;
+      }
+    }
+  } catch (e) { /* fall back to env token */ }
+  return cfg;
 }
 /* Private reminders need only the bot token + cron secret. The group
    chat id is optional now (group sending is off by default). */
@@ -703,7 +758,7 @@ async function claimReminder(database, key, picnic, reminder, employeeCode) {
    connecting later still allows a send in the due window. Group copy
    only when the dashboard toggle is on and a group chat id is set. */
 async function runTelegramReminders(database, req) {
-  const cfg = telegramConfig();
+  const cfg = await effectiveTelegramConfig(database);
   const missing = telegramMissing(cfg);
   if (missing.length) {
     const err = new Error('Telegram reminder চালু নেই: Vercel-এর Environment Variables-এ ' +
@@ -778,7 +833,7 @@ module.exports = async (req, res) => {
     // number matched against the employee list. Name/phone given later
     // only update the subscriber profile. Secret header must match env.
     if (parts[0] === 'telegram-webhook' && method === 'POST') {
-      const cfg = telegramConfig();
+      let cfg = telegramConfig();
       if (!cfg.webhookSecret) {
         return fail(res, 500, 'TELEGRAM_WEBHOOK_SECRET সেট করা হয়নি।');
       }
@@ -794,6 +849,7 @@ module.exports = async (req, res) => {
       // Only private chats register/connect.
       if (chat.type !== 'private' || !chat.id) return send(res, 200, { ok: true });
       const database = await db();
+      cfg = await effectiveTelegramConfig(database);
 
       // Shared mobile number: own contact only. Updates subscriber
       // profile; if it matches exactly one employee, that employee is
@@ -964,7 +1020,7 @@ module.exports = async (req, res) => {
 
     // Vercel Cron: GET /api/telegram-reminders with Authorization: Bearer CRON_SECRET
     if (parts[0] === 'telegram-reminders' && (method === 'GET' || method === 'POST')) {
-      const cfg = telegramConfig();
+      const cfg = telegramConfig(); // cron secret only; reminders resolve token themselves
       if (!cfg.cronSecret) {
         return fail(res, 500, 'CRON_SECRET সেট করা হয়নি। Vercel-এর Environment Variables-এ যোগ করুন।');
       }
@@ -1207,7 +1263,7 @@ module.exports = async (req, res) => {
 
 
     if (parts[0] === 'telegram' && parts[1] === 'status' && method === 'GET') {
-      const cfg = telegramConfig();
+      const cfg = await effectiveTelegramConfig(database);
       const settings = await getSettings(database);
       /* Ask Telegram whether the webhook is actually on, so the
          dashboard can show ✅/❌ instead of guessing. Failure here
@@ -1228,8 +1284,12 @@ module.exports = async (req, res) => {
         }
       }
       return send(res, 200, { ok: true,
-        bot: '@aclelectrical_bot',
-        tokenSet: !!cfg.token, chatIdSet: !!cfg.chatId,
+        bot: cfg.botUsername ? '@' + cfg.botUsername : '@aclelectrical_bot',
+        tokenSet: !!cfg.token, tokenSource: cfg.tokenSource || '',
+        dashboardTokenSet: cfg.tokenSource === 'dashboard',
+        dashboardTokenUnreadable: !!cfg.dashboardTokenUnreadable,
+        botUsername: cfg.botUsername || '',
+        chatIdSet: !!cfg.chatId,
         cronSecretSet: !!cfg.cronSecret, webhookSecretSet: !!cfg.webhookSecret,
         cronSecretValid: logic.isValidSecretToken(cfg.cronSecret),
         webhookSecretValid: logic.isValidSecretToken(cfg.webhookSecret),
@@ -1253,7 +1313,7 @@ module.exports = async (req, res) => {
       return send(res, 200, { ok: true, groupReminder: settings.groupReminder });
     }
     if (parts[0] === 'telegram' && parts[1] === 'webhook-setup' && method === 'POST') {
-      const cfg = telegramConfig();
+      const cfg = await effectiveTelegramConfig(database);
       if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');
       if (!cfg.webhookSecret) {
         return fail(res, 400, 'TELEGRAM_WEBHOOK_SECRET সেট করা হয়নি। ' +
@@ -1271,7 +1331,7 @@ module.exports = async (req, res) => {
       return send(res, 200, { ok: true, url });
     }
     if (parts[0] === 'telegram' && parts[1] === 'webhook-off' && method === 'POST') {
-      const cfg = telegramConfig();
+      const cfg = await effectiveTelegramConfig(database);
       if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');
       /* Turning the webhook off only stops the bot receiving messages
          (no reply, no new connect). Reminder sending is separate
@@ -1280,8 +1340,66 @@ module.exports = async (req, res) => {
       await telegramCall(cfg, 'deleteWebhook', { drop_pending_updates: false });
       return send(res, 200, { ok: true, webhookActive: false });
     }
+    /* Dashboard bot-token replacement (admin only): validate with
+       getMe first, store encrypted, auto re-register webhook.
+       Token value is never returned or logged. */
+    if (parts[0] === 'telegram' && parts[1] === 'token' &&
+        parts[2] === 'clear' && method === 'POST') {
+      await database.collection('settings').updateOne({ _id: 'app' },
+        { $unset: { botTokenEnc: '' }, $set: { updatedAt: new Date() } },
+        { upsert: true });
+      const cfg = await effectiveTelegramConfig(database);
+      let webhookRegistered = false, webhookError = '';
+      if (cfg.token && logic.isValidSecretToken(cfg.webhookSecret)) {
+        try {
+          await telegramCall(cfg, 'setWebhook', {
+            url: siteUrl(req) + '/api/telegram-webhook',
+            secret_token: cfg.webhookSecret, allowed_updates: ['message'] });
+          webhookRegistered = true;
+        } catch (e) { webhookError = e.message; }
+      }
+      return send(res, 200, { ok: true, tokenSource: cfg.tokenSource || '',
+        webhookRegistered, webhookError });
+    }
+    if (parts[0] === 'telegram' && parts[1] === 'token' && method === 'POST') {
+      const body = await readBody(req);
+      const token = str(body.token);
+      if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(token)) {
+        return fail(res, 400, 'Token-এর গঠন ঠিক নেই। BotFather থেকে পুরো token-টা ' +
+          'copy করে paste করুন (মাঝখানে : চিহ্ন থাকবে)।');
+      }
+      let me;
+      try {
+        me = await telegramCall({ token }, 'getMe', {});
+      } catch (e) {
+        return fail(res, 400, 'এই token দিয়ে bot পাওয়া যায়নি — token ভুল বা ' +
+          'বাতিল হয়ে গেছে। BotFather থেকে নতুন token copy করে আবার দিন। ' +
+          'আগের token-ই এখনো চলছে, কিছু বদলায়নি।');
+      }
+      const username = str(me && me.username);
+      let enc;
+      try { enc = encryptBotToken(token, username); }
+      catch (e) { return fail(res, 500, e.message); }
+      await database.collection('settings').updateOne({ _id: 'app' },
+        { $set: { botTokenEnc: enc, updatedAt: new Date() } },
+        { upsert: true });
+      const cfg = await effectiveTelegramConfig(database);
+      let webhookRegistered = false, webhookError = '';
+      if (logic.isValidSecretToken(cfg.webhookSecret)) {
+        try {
+          await telegramCall(cfg, 'setWebhook', {
+            url: siteUrl(req) + '/api/telegram-webhook',
+            secret_token: cfg.webhookSecret, allowed_updates: ['message'] });
+          webhookRegistered = true;
+        } catch (e) { webhookError = e.message; }
+      } else {
+        webhookError = 'TELEGRAM_WEBHOOK_SECRET ঠিক নেই, তাই webhook নিজে থেকে চালু হয়নি।';
+      }
+      return send(res, 200, { ok: true, tokenSource: 'dashboard',
+        botUsername: username, webhookRegistered, webhookError });
+    }
     if (parts[0] === 'telegram' && parts[1] === 'test' && method === 'POST') {
-      const cfg = telegramConfig();
+      const cfg = await effectiveTelegramConfig(database);
       if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');
       const body = await readBody(req);
       if (body.employeeCode) {
@@ -1324,7 +1442,7 @@ module.exports = async (req, res) => {
       return send(res, 200, { ok: true, target: 'group', photo: false });
     }
     if (parts[0] === 'telegram' && parts[1] === 'chats' && method === 'GET') {
-      const cfg = telegramConfig();
+      const cfg = await effectiveTelegramConfig(database);
       if (!cfg.token) {
         return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি। আগে Vercel-এর Environment Variables-এ bot token বসিয়ে আবার deploy করুন।');
       }
@@ -1549,7 +1667,7 @@ module.exports = async (req, res) => {
         unread: await inboxUnreadCount(database) });
     }
     if (parts[0] === 'inbox' && parts[1] === 'reply' && method === 'POST') {
-      const cfg = telegramConfig();
+      const cfg = await effectiveTelegramConfig(database);
       if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');
       const body = await readBody(req);
       const chatId = str(body.telegramChatId);
@@ -1594,7 +1712,7 @@ module.exports = async (req, res) => {
       const settings = await setSettings(database, { adminChatId: chatId });
       /* Tell the new admin in Telegram so they know alerts will come
          here and how replying works. Failure does not unset admin. */
-      const cfg = telegramConfig();
+      const cfg = await effectiveTelegramConfig(database);
       if (cfg.token) {
         await sendTelegram(cfg, '✅ আপনি <b>ACL Electrical</b> bot-এর ' +
           '<b>admin</b> হিসেবে set হয়েছেন। কেউ bot-এ message লিখলে ' +
@@ -1606,7 +1724,7 @@ module.exports = async (req, res) => {
         admin: await adminSubscriberInfo(database, settings) });
     }
     if (parts[0] === 'notice' && parts[1] === 'send' && method === 'POST') {
-      const cfg = telegramConfig();
+      const cfg = await effectiveTelegramConfig(database);
       if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');
       const body = await readBody(req);
       const text = str(body.text);

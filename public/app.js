@@ -1224,7 +1224,15 @@ async function loadTelegramStatus() {
         : ' সেট করা হয়নি') + '</div>';
     const connected = state.employees.filter((e) => e.telegramChatId).length;
     box.innerHTML = '<b>Bot:</b> ' + esc(d.bot) +
-      row('TELEGRAM_BOT_TOKEN', d.tokenSet) +
+      row('Bot token', d.tokenSet) +
+      (d.tokenSource === 'dashboard'
+        ? '<div>🔑 Token <b>Dashboard থেকে বসানো</b> — এটাই চলছে' +
+          (d.botUsername ? ' (@' + esc(d.botUsername) + ')' : '') + '।</div>'
+        : d.tokenSource === 'env'
+          ? '<div>🔑 Token <b>Vercel env থেকে</b> চলছে। BotFather-এ token বদলে থাকলে নিচের ঘরে নতুন token paste করুন।</div>'
+          : '') +
+      (d.dashboardTokenUnreadable
+        ? '<div>⚠️ Dashboard-এ বসানো token পড়া যাচ্ছে না, তাই Vercel env-এর token চলছে। নিচের ঘরে token আবার paste করুন।</div>' : '') +
       row('CRON_SECRET', d.cronSecretSet) +
       (d.cronSecretSet && d.cronSecretValid === false
         ? '<div>⚠️ CRON_SECRET-এ space বা অন্য চিহ্ন আছে। শুধু ইংরেজি অক্ষর, সংখ্যা, - আর _ ব্যবহার করুন, Vercel-এ বদলে redeploy করুন।</div>' : '') +
@@ -1270,6 +1278,10 @@ async function loadTelegramStatus() {
       (d.configured
         ? '<div>✅ Private Telegram reminder চালু আছে — poster ছবি, যারা যাবেন তাদের নাম + phone number আর link-সহ যাবে।</div>'
         : '<div>⚠️ এখনো চালু হয়নি: ' + esc(d.missing.join(', ')) + ' বসাতে হবে।</div>');
+    $('btnTelegramTokenClear').classList.toggle('hidden', !d.dashboardTokenSet);
+    $('telegramTokenSource').textContent = d.tokenSource === 'dashboard'
+      ? 'এখন dashboard থেকে বসানো token চলছে। Token কখনো এখানে দেখানো হয় না।'
+      : 'এখন Vercel env-এর token চলছে।';
     $('btnTelegramWebhook').textContent = d.webhookActive
       ? '🔌 Webhook আবার চালু করুন' : '🔌 Webhook চালু করুন';
     $('btnTelegramWebhookOff').classList.toggle('hidden', !d.webhookActive);
@@ -1300,6 +1312,35 @@ async function telegramWebhookOff() {
   try {
     await api('/api/telegram/webhook-off', { method: 'POST', body: '{}' });
     toast('⏹️ Webhook বন্ধ হয়েছে। Reminder আগের মতোই যাবে, শুধু bot উত্তর/connect করবে না।');
+    await loadTelegramStatus();
+  } catch (err) { toast(err.message, true); }
+}
+async function telegramTokenSave() {
+  const input = $('telegramBotToken');
+  const token = input.value.trim();
+  if (!token) { toast('আগে BotFather থেকে নতুন token copy করে paste করুন।', true); return; }
+  try {
+    const d = await api('/api/telegram/token', {
+      method: 'POST', body: JSON.stringify({ token })
+    });
+    input.value = '';
+    toast(d.webhookRegistered
+      ? '✅ নতুন token save হয়েছে, webhook-ও চালু হয়েছে। এখন bot-এ hi পাঠিয়ে দেখুন।'
+      : '✅ Token save হয়েছে, কিন্তু webhook নিজে থেকে চালু হয়নি। "Webhook আবার চালু করুন" button চাপুন।');
+    await loadTelegramStatus();
+  } catch (err) { toast(err.message, true); }
+}
+async function telegramTokenClear() {
+  const yes = await confirmModal(
+    'Dashboard থেকে বসানো token বাদ দিলে আবার Vercel env-এর token চলবে। ' +
+    'Env-এর token পুরনো/বাতিল হলে bot আবার বন্ধ হয়ে যাবে। বাদ দেবেন?',
+    'হ্যাঁ, বাদ দিন');
+  if (!yes) return;
+  try {
+    const d = await api('/api/telegram/token/clear', { method: 'POST', body: '{}' });
+    toast(d.webhookRegistered
+      ? 'Dashboard token বাদ হয়েছে, Vercel env-এর token দিয়ে webhook চালু হয়েছে।'
+      : 'Dashboard token বাদ হয়েছে। এখন Vercel env-এর token চলবে।');
     await loadTelegramStatus();
   } catch (err) { toast(err.message, true); }
 }
@@ -1596,6 +1637,8 @@ $('btnExport').addEventListener('click', exportExcel);
 $('btnTelegramTest').addEventListener('click', telegramTest);
 $('btnTelegramTestDm').addEventListener('click', telegramTestDm);
 $('btnTelegramWebhook').addEventListener('click', telegramWebhookSetup);
+$('btnTelegramTokenSave').addEventListener('click', telegramTokenSave);
+$('btnTelegramTokenClear').addEventListener('click', telegramTokenClear);
 $('btnTelegramWebhookOff').addEventListener('click', telegramWebhookOff);
 $('chkGroupReminder').addEventListener('change', telegramGroupToggle);
 $('btnCopyConnectLinks').addEventListener('click', copyAllConnectLinks);

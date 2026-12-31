@@ -208,7 +208,7 @@ Then open the local URL, log in as admin, and import
 | `ADMIN_PASSWORD` | Yes | Admin password for `/login` |
 | `SESSION_SECRET` | No | Secret for signing the session cookie (falls back to `ADMIN_PASSWORD`) |
 | `IMGBB_API_KEY` | No | Enables poster image upload to ImgBB; without it, posters are link-only |
-| `TELEGRAM_BOT_TOKEN` | For Telegram reminders | BotFather token for @aclelectrical_bot (secret, never commit) |
+| `TELEGRAM_BOT_TOKEN` | For Telegram reminders | BotFather token for @aclelectrical_bot (secret, never commit). If BotFather later revokes/replaces it, paste the new token in Dashboard → Telegram Reminder → "Bot Token বদলান" instead of editing Vercel: it is stored AES-256-GCM encrypted, overrides this env token everywhere, and the webhook re-registers automatically. Clearing the dashboard token reverts to this env value |
 | `TELEGRAM_WEBHOOK_SECRET` | For Telegram reminders | Secret Telegram sends back on webhook calls; set it, redeploy, then press "Webhook চালু করুন" in Dashboard → Telegram Reminder |
 | `TELEGRAM_CHAT_ID` | No | Employee Telegram group chat ID — only needed if the group-reminder toggle is turned on |
 | `CRON_SECRET` | For Telegram reminders | Secret Vercel Cron sends as `Authorization: Bearer …` |

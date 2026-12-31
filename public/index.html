@@ -176,6 +176,16 @@
         <button id="btnCopyTelegramInstructions2" class="btn" type="button">📋 সবার জন্য নির্দেশনা Message Copy (forward করার মতো)</button>
       </div>
       <div id="telegramStatus" class="hint">অবস্থা দেখা হচ্ছে…</div>
+      <div class="field">
+        <label for="telegramBotToken">🔑 Bot Token বদলান — BotFather-এ token বদলালে নতুন token এখানে paste করুন (Vercel-এ ঢুকতে হবে না)</label>
+        <input id="telegramBotToken" type="password" autocomplete="off"
+          placeholder="নতুন bot token paste করুন">
+        <div class="excel-actions">
+          <button id="btnTelegramTokenSave" class="btn btn-primary" type="button">💾 Token Save করুন</button>
+          <button id="btnTelegramTokenClear" class="btn btn-danger hidden" type="button">Dashboard token বাদ দিন (Vercel env-এর token চলবে)</button>
+        </div>
+        <p class="hint" id="telegramTokenSource"></p>
+      </div>
       <div class="excel-actions">
         <button id="btnTelegramWebhook" class="btn btn-primary" type="button">🔌 Webhook চালু করুন</button>
         <button id="btnTelegramWebhookOff" class="btn btn-danger hidden" type="button">⏹️ Webhook বন্ধ করুন</button>
@@ -203,7 +213,9 @@
       <code>CRON_SECRET</code> (নিজের বানানো গোপন লেখা),
       <code>TELEGRAM_WEBHOOK_SECRET</code> (আরেকটা নিজের বানানো গোপন লেখা)।
       <code>TELEGRAM_CHAT_ID</code> শুধু group reminder চাইলে লাগবে।
-      Env var বসানোর পর আবার deploy করে উপরের "Webhook চালু করুন" button চাপুন।</p>
+      Env var বসানোর পর আবার deploy করে উপরের "Webhook চালু করুন" button চাপুন।
+      পরে BotFather-এ token বদলালে Vercel-এ না ঢুকে উপরের "Bot Token বদলান" ঘরে নতুন token paste করলেই হবে —
+      dashboard-এর token-ই চলবে, webhook-ও নিজে থেকে আবার চালু হয়ে যাবে।</p>
     </div>
   </section>
 
