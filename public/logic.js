@@ -53,12 +53,21 @@
     return base + '-' + n;
   }
 
+  /* "09:00" or "09:00:00" -> "09:00". Browsers with seconds shown in
+     <input type="time"> report HH:MM:SS, and Excel cells can too, so
+     both shapes are accepted and normalized to HH:MM. Invalid -> ''. */
+  function normalizeReminderTime(v) {
+    var m = String(v === undefined || v === null ? '' : v).trim()
+      .match(/^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/);
+    return m ? m[1] + ':' + m[2] : '';
+  }
+
   function parseReminders(input) {
     if (Array.isArray(input)) {
       return input.map(function (r) {
         var d = Number(r && r.daysBefore);
-        var t = String((r && r.time) || '').trim();
-        if (!Number.isInteger(d) || d < 0 || d > 365 || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) {
+        var t = normalizeReminderTime(r && r.time);
+        if (!Number.isInteger(d) || d < 0 || d > 365 || !t) {
           throw new Error('Reminder ঠিকমতো লেখা হয়নি। উদাহরণ: 2d 09:00, 0d 07:00');
         }
         return { daysBefore: d, time: t };
@@ -70,16 +79,19 @@
     for (var i = 0; i < parts.length; i++) {
       var p = parts[i].trim();
       if (!p) continue;
-      var m = p.match(/^(\d{1,3})\s*d\s+([01]\d|2[0-3]):([0-5]\d)$/i);
-      if (!m) throw new Error('Reminder ঠিকমতো লেখা হয়নি: "' + p + '"। উদাহরণ: 2d 09:00, 0d 07:00');
-      out.push({ daysBefore: Number(m[1]), time: m[2] + ':' + m[3] });
+      var m = p.match(/^(\d{1,3})\s*d\s+(\S+)$/i);
+      var t = m ? normalizeReminderTime(m[2]) : '';
+      if (!m || !t) throw new Error('Reminder ঠিকমতো লেখা হয়নি: "' + p + '"। উদাহরণ: 2d 09:00, 0d 07:00');
+      out.push({ daysBefore: Number(m[1]), time: t });
     }
     return out;
   }
 
   function formatReminders(list) {
     if (!Array.isArray(list)) return '';
-    return list.map(function (r) { return r.daysBefore + 'd ' + r.time; }).join(', ');
+    return list.map(function (r) {
+      return r.daysBefore + 'd ' + (normalizeReminderTime(r.time) || r.time);
+    }).join(', ');
   }
 
   function parseAttendeeCodes(input) {
@@ -308,11 +320,12 @@
     var diff=dayDiff(parts.date,picnic.date);
     return list.filter(function(r){
       if(Number(r.daysBefore)!==diff) return false;
-      var t=String(r.time||'').split(':').map(Number);
-      if(t.length!==2||isNaN(t[0])||isNaN(t[1])) return false;
+      var norm=normalizeReminderTime(r.time);
+      if(!norm) return false;
+      var t=norm.split(':').map(Number);
       var rem=t[0]*60+t[1];
       return parts.minutes>=rem;
-    }).map(function(r){return {daysBefore:Number(r.daysBefore),time:String(r.time)};});
+    }).map(function(r){return {daysBefore:Number(r.daysBefore),time:normalizeReminderTime(r.time)};});
   }
   /* Dedupe key. Group reminders keep the original key shape; private
      reminders add the employee code so each attendee is tracked
