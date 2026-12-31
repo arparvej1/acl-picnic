@@ -1,109 +1,191 @@
-# ACL Picnic (acl-picnic)
+# ACL Picnic
 
-বনভোজন / মিলন মেলার তালিকার ছোট ওয়েবসাইট। সবাই login ছাড়া দেখতে পারবে,
-শুধু Admin login করে তথ্য যোগ / বদলানো যাবে। এটা temporary project —
-পিকনিক শেষ হয়ে গেলে Vercel project আর database দুটোই মুছে ফেলা যাবে।
+A lightweight picnic / annual get-together (bonbhojon) list manager with a public
+shareable view, a password-protected admin panel, an employee directory,
+Excel import/export with preview, PDF printing, and per-event custom reminders.
 
-## যা যা আছে
+**Live demo:** _Coming soon — link will be added after deployment._
+<!-- TODO: replace with the deployed URL, e.g. https://acl-picnic.vercel.app -->
 
-- **সবার জন্য (login ছাড়া):** তারিখ অনুযায়ী পিকনিকের কার্ড, পোস্টারের ছবি,
-  সমিতি, অনুষ্ঠান, তারিখ ও বার, সময়, স্থান, প্রধান অতিথি, কে কে যাবে
-  (নাম + পদবী + মোবাইল), Note। তারিখ না থাকলে দেখাবে **"তারিখ দেওয়া হয়নি"**।
-  উপরে search করে খোঁজা যাবে। **PDF** বাটনে print করে PDF save করা যাবে।
-- **Admin Panel (password দিয়ে login):**
-  - তারিখ ছাড়া পিকনিক সবার উপরে **"তারিখ দিতে হবে"** লেখা নিয়ে থাকবে।
-  - একটা একটা করে পিকনিক যোগ / Edit / Delete।
-  - পোস্টার: link বসানো যাবে, অথবা ছবি upload করা যাবে (ImgBB-তে যাবে,
-    `IMGBB_API_KEY` সেট থাকলে)।
-  - প্রতিটা পিকনিকে আলাদা **custom reminder** (কত দিন আগে, কয়টায়) যোগ / বাদ দেওয়া যাবে।
-    Default: দুই দিন আগে সকাল ৯টা আর পিকনিকের দিন সকাল ৭টা।
-  - **Employee List:** নাম, মোবাইল, পদবী। পিকনিকে কে কে যাবে সেটা এই list
-    থেকে select করলেই হবে, বারবার লিখতে হবে না।
-  - **Excel Import / Export:** নিচে বিস্তারিত।
+## Features
 
-## Excel-এর নিয়ম
+- **Public view (no login)** — anyone with the link can see upcoming picnics as
+  cards sorted by date: poster image, association, event name, date with
+  weekday (Bengali), time, venue, address, chief guest, attendees
+  (name + designation + mobile), and notes. Events without a fixed date show
+  "তারিখ দেওয়া হয়নি" (date not set yet). Includes live search and a
+  print-friendly **PDF** export.
+- **Admin panel (password login)** — add, edit, and delete picnics one by one.
+  Undated picnics are pinned to the top with a "তারিখ দিতে হবে" (date needed)
+  marker so nothing is forgotten. Poster can be added by link or by uploading
+  an image (stored on ImgBB). The date is optional, so an event can be listed
+  before its date is final.
+- **Custom reminders per picnic** — each event carries its own reminder list
+  (days before + time), e.g. 5 days before, 2 days before, and on the day,
+  depending on importance. Default: 2 days before at 09:00 and on the day at
+  07:00.
+- **Employee panel** — a reusable directory (code, name, mobile, designation).
+  Attendees for a picnic are picked from this list with a searchable checkbox
+  picker, so nobody is typed twice.
+- **Excel import / export** — bulk update from a workbook with `Picnics` and
+  `Employees` sheets, with a preview step before anything is written
+  (see [Excel format](#excel-format)).
+- **Temporary by design** — one small Vercel project and one separate MongoDB
+  database; when the picnic season ends, both can be deleted cleanly.
 
-Workbook-এ দুইটা sheet: **Picnics** আর **Employees**।
+## Tech stack
 
-Picnics sheet-এর column:
+| Layer | Choice |
+|---|---|
+| Frontend | Vanilla HTML / CSS / JavaScript (no framework, no build step) |
+| Backend | Vercel serverless function (`api/index.js`) |
+| Database | MongoDB (official `mongodb` driver — the only dependency) |
+| Excel | [SheetJS](https://sheetjs.com/) in the browser (CDN) |
+| Image hosting | ImgBB (optional, for poster uploads) |
+| Hosting | Vercel |
+
+## Architecture
+
+```
+public/            Static frontend (public view + admin panel, single page)
+  index.html       Page shell
+  app.js           UI logic, Excel import preview, PDF print view
+  logic.js         Pure helpers (reminder parsing, import merge rules) — unit-testable
+  styles.css       Styling incl. print stylesheet for PDF export
+api/index.js       Serverless API: public GET list; admin-only mutations
+docs/              Sample import workbook and notes
+vercel.json        Rewrites /api/* to the serverless function
+```
+
+- **Public view** reads `GET /api/picnic` — no authentication.
+- **Admin panel** logs in with a password; the server issues an HMAC-signed,
+  `httpOnly` session cookie. Every mutation is verified server-side.
+- **Employee panel** is part of the admin UI; picnic attendees reference
+  employee codes, and the public view resolves them to name/designation/mobile.
+- **Excel import/export** runs mostly in the browser: the workbook is parsed
+  and previewed client-side, then confirmed rows are sent to the API for a
+  bulk upsert keyed by `Code`.
+- **PDF export** uses a dedicated print stylesheet (`window.print()`), so the
+  list can be saved or printed as a clean document.
+- **Reminders** are stored per picnic in the database and travel with the
+  Excel export, so an external scheduler/assistant can read the public API
+  and notify at each configured time.
+
+## Screenshots
+
+_Screenshots will be added after deployment._
+
+<!-- TODO: add docs/screenshot.png (public view) and reference it here:
+![Public picnic list](docs/screenshot.png)
+-->
+
+## Local setup
+
+Requirements: Node.js 18+ and a MongoDB database (Atlas free tier works).
+
+```bash
+git clone https://github.com/arparvej1/acl-picnic.git
+cd acl-picnic
+npm install
+cp .env.example .env   # fill in your own values
+```
+
+Run it with the Vercel CLI (serves both the static frontend and the API):
+
+```bash
+npx vercel dev
+```
+
+Then open the local URL, log in as admin, and import
+[`docs/sample-import.xlsx`](docs/sample-import.xlsx) to see fictional demo data.
+
+## Environment variables
+
+| Name | Required | Purpose |
+|---|---|---|
+| `MONGODB_URI` | Yes | MongoDB Atlas connection string |
+| `MONGODB_DB` | No | Database name (default `aclPicnicDB`) |
+| `ADMIN_PASSWORD` | Yes | Password for the admin panel |
+| `SESSION_SECRET` | No | Secret for signing the session cookie (falls back to `ADMIN_PASSWORD`) |
+| `IMGBB_API_KEY` | No | Enables poster image upload to ImgBB; without it, posters are link-only |
+
+Never commit real values — `.env` is git-ignored; only `.env.example`
+(placeholders) is in the repo.
+
+## Excel format
+
+The workbook has two sheets. A ready-to-try fictional example is in
+[`docs/sample-import.xlsx`](docs/sample-import.xlsx).
+
+**Picnics** columns:
 `Code, Association, Event, Date, Time, Venue, Address, Chief Guest, Poster Link, Attendee Codes, Reminders, Note`
 
-Employees sheet-এর column:
+**Employees** columns:
 `Code, Name, Mobile, Designation`
 
-- **Code** দিয়ে চেনা হয়। একই Code আবার import করলে ওইটাই update হবে, duplicate হবে না।
-- **Date** লিখুন `YYYY-MM-DD` আকারে (যেমন `2027-01-09`)। তারিখ ঠিক না হলে ঘর **blank** রাখুন।
-- **Poster Link**-এ শুধু link থাকবে, ছবি Excel-এর ভিতরে নয়।
-- **Attendee Codes**-এ employee-দের Code কমা দিয়ে লিখুন, যেমন `EMP-001, EMP-002`।
-- **Reminders** লিখুন এভাবে: `2d 09:00, 0d 07:00`
-  (দুই দিন আগে সকাল ৯টা, পিকনিকের দিন সকাল ৭টা)। পাঁচ দিন আগে চাইলে `5d 09:00` যোগ করুন।
-- Import-এর সময় কোনো ঘর **blank থাকলে আগের তথ্যই থেকে যাবে**, মুছবে না।
-  কোনো তথ্য ইচ্ছা করে মুছতে চাইলে ওই ঘরে **`CLEAR`** লিখুন।
-- Import confirm করার আগে **preview** দেখাবে: কোনটা নতুন, কোনটা update,
-  আর শুধু কোন কোন field বদলাবে। একই সমিতি + একই তারিখের আরেকটা পিকনিক
-  থাকলে duplicate সতর্কবার্তাও দেখাবে।
-- Export করলে বর্তমান সব তথ্য একই format-এ Excel হয়ে নামবে। সেটা বদলে
-  আবার import করলেই update হয়ে যাবে।
+Rules:
 
-## Deploy করার ধাপ
+- Rows are matched by **Code** — re-importing the same code updates that row
+  instead of creating a duplicate.
+- **Date** is `YYYY-MM-DD`; leave it blank if the date is not fixed yet.
+- **Poster Link** holds a link only — images are never embedded in the Excel
+  file, so it stays small and the poster keeps its resolution.
+- **Attendee Codes** is a comma-separated list of employee codes,
+  e.g. `EMP-001, EMP-002`.
+- **Reminders** looks like `2d 09:00, 0d 07:00` (2 days before at 09:00, and
+  on the day at 07:00). Add `5d 09:00` for an earlier reminder.
+- **Blank cells preserve existing values** on import — a blank field never
+  wipes data. To intentionally clear a field, write **`CLEAR`** in that cell.
+- Import always shows a **preview** first: which rows are new, which are
+  updates, and exactly which fields will change. If another picnic already
+  has the same association + date under a different code, a duplicate warning
+  is shown.
+- Export produces the same format (poster as link), so you can export, edit,
+  and re-import to update.
 
-### ১) MongoDB-তে আলাদা database
+## Security notes
 
-1. MongoDB Atlas-এ login করুন (aclebd-র cluster-ই ব্যবহার করা যাবে,
-   কিন্তু database হবে সম্পূর্ণ আলাদা — **`aclebdDB`-তে হাত দেওয়া যাবে না**)।
-2. আলাদা করে কিছু বানাতে হবে না: connection string দিয়ে প্রথমবার তথ্য
-   ঢুকলেই `aclPicnicDB` নামে নতুন database নিজে থেকে তৈরি হয়ে যাবে।
-3. Atlas → Database Access-এ একজন user আর Network Access-এ
-   `0.0.0.0/0` (Vercel থেকে ঢোকার জন্য) আছে কিনা দেখে নিন।
-4. Connection string (MONGODB_URI) কপি করে রাখুন।
+- The public link is read-only; all writes require the admin session cookie,
+  verified on the server for every mutation.
+- The session cookie is HMAC-signed and `httpOnly`; the admin password and
+  all secrets live only in environment variables.
+- Attendee mobile numbers are intentionally visible on the public link for
+  this internal use case — keep that in mind before sharing the link widely.
+- Use a dedicated database for this app, separate from any production system.
 
-### ২) Vercel-এ project
+## Roadmap
 
-1. এই `acl-picnic` folder-টা GitHub-এ নতুন repo হিসেবে তুলুন
-   (অথবা Vercel CLI দিয়ে সরাসরি deploy করুন)।
-2. Vercel-এ **Add New → Project** করে repo-টা select করুন।
-   Project-এর নাম দিন **`acl-picnic`** (তাহলে link হবে
-   `https://acl-picnic.vercel.app`)।
-3. Framework Preset: **Other**। Root Directory: এই folder-টাই।
-   Build Command / Output Directory কিছু লাগবে না।
-4. Deploy করার আগে **Environment Variables** যোগ করুন (নিচের তালিকা)।
-5. Deploy করুন।
+- [ ] Add live demo link and screenshots after deployment
+- [ ] Optional employee self-entry (currently view-only for employees)
+- [ ] Direct push/SMS reminders from the app itself
+- [ ] Archive view for past picnics
 
-### ৩) Environment Variables (Vercel → Settings → Environment Variables)
+## Author
 
-| নাম | মান | লাগবেই? |
-|---|---|---|
-| `MONGODB_URI` | Atlas-এর connection string | হ্যাঁ |
-| `MONGODB_DB` | `aclPicnicDB` (আলাদা database, কখনোই `aclebdDB` নয়) | না দিলেও চলবে, default `aclPicnicDB` |
-| `ADMIN_PASSWORD` | Admin panel-এর password (নিজে ঠিক করুন) | হ্যাঁ |
-| `SESSION_SECRET` | লম্বা গোপন লেখা | না দিলেও চলবে, তখন `ADMIN_PASSWORD` ব্যবহার হবে |
-| `IMGBB_API_KEY` | ImgBB API key (পোস্টারের ছবি upload-এর জন্য) | না দিলে ছবি upload হবে না, শুধু link বসানো যাবে |
+**AR Parvej**
 
-Environment Variable বদলালে আবার **Redeploy** করতে হবে।
+- GitHub: https://github.com/arparvej1
+- Portfolio: https://ar-parvej.web.app
 
-### ৪) প্রথম তথ্য ঢোকানো
+## License
 
-1. Site খুলে **Admin Login** করুন।
-2. **Excel Import / Export** tab-এ গিয়ে `acl-picnic-initial-import.xlsx`
-   file-টা import করুন, preview দেখে **Confirm Import** করুন।
-3. Employee List tab-এ employee যোগ করুন (অথবা Excel-এর Employees
-   sheet ভরে import করুন), তারপর প্রতিটা পিকনিক Edit করে কে কে যাবে select করুন।
-4. Share link-টা employee-দের পাঠিয়ে দিন — ওরা login ছাড়াই দেখতে পারবে।
+[MIT](LICENSE)
 
-## Reminder
+---
 
-প্রতিটা পিকনিকের reminder setting (কত দিন আগে, কয়টায়) database-এ থাকে
-আর Excel export-এও আসে। Muse এই তালিকা দেখে নির্দিষ্ট দিনে ও সময়ে
-আপনাকে মনে করিয়ে দেবে।
+## Deploy করার ধাপ (বাংলা)
 
-## পিকনিক শেষ হলে মুছে ফেলা
-
-1. Vercel → acl-picnic project → Settings → **Delete Project**।
-2. MongoDB Atlas → `aclPicnicDB` database → **Drop Database**
-   (সাবধান: `aclebdDB` যেন না মোছা হয়)।
-3. GitHub repo-টাও চাইলে মুছে ফেলুন।
-
-## প্রযুক্তি
-
-Vanilla HTML/CSS/JS (`public/`), Vercel serverless API (`api/index.js`),
-একমাত্র dependency `mongodb`। Excel পড়া/লেখা browser-এ SheetJS (CDN) দিয়ে হয়।
+1. **আলাদা MongoDB database:** একই Atlas cluster ব্যবহার করা যাবে, কিন্তু
+   database হবে সম্পূর্ণ আলাদা — `aclPicnicDB`। **`aclebdDB`-তে কখনোই হাত
+   দেওয়া যাবে না।** Connection string দিয়ে প্রথমবার তথ্য ঢুকলেই
+   `aclPicnicDB` নিজে থেকে তৈরি হয়ে যাবে।
+2. **Vercel project:** repo import করে project-এর নাম দিন **`acl-picnic`**,
+   Framework Preset **Other**, Root Directory এই folder-টাই।
+3. **Environment Variables** দিন: `MONGODB_URI`, `MONGODB_DB=aclPicnicDB`,
+   `ADMIN_PASSWORD`, চাইলে `SESSION_SECRET` আর `IMGBB_API_KEY`। তারপর Deploy।
+4. **প্রথম তথ্য:** site খুলে Admin Login করে `acl-picnic-initial-import.xlsx`
+   import করুন, preview দেখে Confirm করুন। তারপর Employee List-এ employee
+   যোগ করে প্রতিটা পিকনিকে কে কে যাবে select করুন, আর share link-টা
+   employee-দের পাঠিয়ে দিন।
+5. **পিকনিক শেষ হলে:** Vercel project আর `aclPicnicDB` database দুটোই
+   মুছে ফেললেই সব শেষ — এটা temporary project হিসেবেই বানানো।
