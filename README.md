@@ -124,7 +124,10 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
   reminder day),
   attendees who have not connected Telegram are skipped and reported,
   and a `reminderLog` collection guarantees each reminder is sent only
-  once per employee. When the picnic has a poster, the reminder is a
+  once per employee. The inbox admin (selected in Dashboard → Inbox)
+  also receives **every** picnic's reminder, attendee or not, deduped
+  under its own admin key — if the admin is a connected attendee of
+  that picnic, only one copy is sent in total. When the picnic has a poster, the reminder is a
   single `sendPhoto` message: poster picture with a caption holding
   the event details, the attendee list (name + phone number, no
   designation), and the `/picnic/<slug>` URL, trimmed to Telegram's

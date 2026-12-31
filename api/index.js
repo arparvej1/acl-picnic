@@ -988,7 +988,11 @@ async function claimReminder(database, key, picnic, reminder, employeeCode) {
    picnic whose reminder is due now (Asia/Dhaka). Attendees who have
    not connected Telegram are skipped and reported, never logged, so
    connecting later still allows a send in the due window. Group copy
-   only when the dashboard toggle is on and a group chat id is set. */
+   only when the dashboard toggle is on and a group chat id is set.
+   The inbox admin (settings.adminChatId) also gets every picnic's
+   reminder regardless of the attendee list, deduped under its own
+   admin key; if the admin is a connected attendee of that picnic the
+   attendee copy is the only one sent. No admin set: skipped silently. */
 async function runTelegramReminders(database, req) {
   const cfg = await effectiveTelegramConfig(database);
   const missing = telegramMissing(cfg);
@@ -1001,7 +1005,8 @@ async function runTelegramReminders(database, req) {
   const settings = await getSettings(database);
   const data = await listData(database, true);
   const now = new Date();
-  let sentPrivate = 0, sentGroup = 0, skipped = 0;
+  let sentPrivate = 0, sentGroup = 0, adminSent = 0, skipped = 0;
+  const adminChatId = settings.adminChatId ? String(settings.adminChatId) : '';
   let sentPhoto = 0, sentText = 0, photoFallbacks = 0;
   const tally = (r) => { if (r.via === 'photo') sentPhoto++; else sentText++;
     if (r.photoFallback) photoFallbacks++; };
@@ -1018,13 +1023,43 @@ async function runTelegramReminders(database, req) {
         if (!await claimReminder(database, key, picnic, reminder, attendee.code)) {
           skipped++; continue;
         }
+        // Admin attending with the same chat: claim the admin key too,
+        // so the admin copy never repeats this one (and if the admin
+        // copy already went out earlier, skip this duplicate).
+        const isAdminChat = !!adminChatId &&
+          String(attendee.telegramChatId) === adminChatId;
+        const adminKey = logic.reminderKey(picnic, reminder, 'admin');
+        if (isAdminChat &&
+            !await claimReminder(database, adminKey, picnic, reminder, 'admin')) {
+          skipped++; continue;
+        }
         try {
           tally(await sendPicnicReminder(cfg, picnic, reminder,
             siteUrl(req), attendee, attendee.telegramChatId));
           sentPrivate++;
         } catch (e) {
           await database.collection('reminderLog').deleteOne({ _id: key }).catch(() => {});
+          if (isAdminChat) {
+            await database.collection('reminderLog')
+              .deleteOne({ _id: adminKey }).catch(() => {});
+          }
           errors.push(picnic.code + '/' + attendee.code + ': ' + e.message);
+        }
+      }
+      if (adminChatId && !(picnic.attendees || []).some((a) =>
+          a.telegramChatId && String(a.telegramChatId) === adminChatId)) {
+        const key = logic.reminderKey(picnic, reminder, 'admin');
+        if (!await claimReminder(database, key, picnic, reminder, 'admin')) {
+          skipped++;
+        } else {
+          try {
+            tally(await sendPicnicReminder(cfg, picnic, reminder,
+              siteUrl(req), null, adminChatId));
+            adminSent++;
+          } catch (e) {
+            await database.collection('reminderLog').deleteOne({ _id: key }).catch(() => {});
+            errors.push(picnic.code + '/admin: ' + e.message);
+          }
         }
       }
       if (settings.groupReminder && cfg.chatId) {
@@ -1043,8 +1078,9 @@ async function runTelegramReminders(database, req) {
       }
     }
   }
-  return { checked: data.picnics.length, sentPrivate, sentGroup,
-    sent: sentPrivate + sentGroup, sentPhoto, sentText, photoFallbacks,
+  return { checked: data.picnics.length, sentPrivate, sentGroup, adminSent,
+    sent: sentPrivate + sentGroup + adminSent,
+    sentPhoto, sentText, photoFallbacks,
     skipped, notConnected, errors };
 }
 

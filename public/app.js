@@ -1401,7 +1401,13 @@ async function loadTelegramStatus() {
           'Variables-এ MUSE_API_KEY (লম্বা গোপন লেখা) বসিয়ে redeploy ' +
           'করুন। Key chat-এ কাউকে দেবেন না।</div>') +
       (d.configured
-        ? '<div>✅ Private Telegram reminder চালু আছে — poster ছবি, যারা যাবেন তাদের নাম + phone number আর link-সহ যাবে।</div>'
+        ? '<div>✅ Private Telegram reminder চালু আছে — poster ছবি, যারা যাবেন তাদের নাম + phone number আর link-সহ যাবে।</div>' +
+          (d.admin
+            ? '<div>👑 Admin <b>' + esc(d.admin.name) + '</b> সব পিকনিকের ' +
+              'reminder পাবেন — attendee তালিকায় না থাকলেও। Admin নিজে ' +
+              'attendee হলে একবারই যাবে।</div>'
+            : '<div>👑 Admin select করা হলে তিনি সব পিকনিকের reminder ' +
+              'পাবেন — attendee তালিকায় না থাকলেও।</div>')
         : '<div>⚠️ এখনো চালু হয়নি: ' + esc(d.missing.join(', ')) + ' বসাতে হবে।</div>');
     $('btnTelegramTokenClear').classList.toggle('hidden', !d.dashboardTokenSet);
     $('telegramTokenSource').textContent = d.tokenSource === 'dashboard'
