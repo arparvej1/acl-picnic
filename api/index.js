@@ -385,7 +385,8 @@ function siteUrl(req) {
    privately to attendees only, so nobody else is disturbed. */
 async function getSettings(database) {
   const doc = await database.collection('settings').findOne({ _id: 'app' });
-  return { groupReminder: !!(doc && doc.groupReminder) };
+  return { groupReminder: !!(doc && doc.groupReminder),
+    adminChatId: doc && doc.adminChatId ? String(doc.adminChatId) : '' };
 }
 async function setSettings(database, patch) {
   await database.collection('settings').updateOne(
@@ -393,6 +394,133 @@ async function setSettings(database, patch) {
     { upsert: true });
   return getSettings(database);
 }
+/* --- Bot inbox: free-text/media messages to the bot are saved,
+   acknowledged, and alerted to the admin's personal Telegram.
+   The admin can reply from the dashboard Inbox page, or by
+   replying (Telegram reply-to) to the alert message in the bot
+   chat; the alert's message id maps back to the original user. --- */
+const INBOX_MEDIA = [
+  ['photo', '📷 ছবি পাঠিয়েছেন'], ['document', '📎 ফাইল পাঠিয়েছেন'],
+  ['sticker', '🎭 Sticker পাঠিয়েছেন'], ['voice', '🎤 Voice message পাঠিয়েছেন'],
+  ['video', '🎬 Video পাঠিয়েছেন'], ['video_note', '🎬 Video message পাঠিয়েছেন'],
+  ['audio', '🎵 Audio পাঠিয়েছেন'], ['animation', '🎞️ GIF পাঠিয়েছেন'],
+  ['location', '📍 Location পাঠিয়েছেন'], ['venue', '📍 জায়গার তথ্য পাঠিয়েছেন'],
+  ['poll', '📊 Poll পাঠিয়েছেন'], ['dice', '🎲 Dice পাঠিয়েছেন']
+];
+function inboxMediaOf(msg) {
+  for (const [key, label] of INBOX_MEDIA) {
+    if (msg && msg[key]) return { type: key, label };
+  }
+  return null;
+}
+async function inboxSenderInfo(database, chatId, subscriber) {
+  let employee = null;
+  if (subscriber && subscriber.employeeCode) {
+    employee = await database.collection('employees')
+      .findOne({ code: subscriber.employeeCode });
+  }
+  if (!employee) {
+    employee = await database.collection('employees')
+      .findOne({ telegramChatId: String(chatId) });
+  }
+  return {
+    name: logic.subscriberDisplayName(subscriber || {}),
+    username: str(subscriber && subscriber.telegramUsername),
+    mobile: str(subscriber && subscriber.mobile) ||
+      str(employee && employee.mobile),
+    employeeCode: employee ? employee.code : '',
+    employeeName: employee ? employee.name : ''
+  };
+}
+function formatInboxAlert(sender, text, baseUrl) {
+  const who = ['<b>' + logic.escapeTelegramHtml(sender.name) + '</b>'];
+  if (sender.username) who.push('@' + logic.escapeTelegramHtml(sender.username));
+  if (sender.mobile) who.push(logic.escapeTelegramHtml(sender.mobile));
+  if (sender.employeeCode) {
+    who.push('Employee: ' + logic.escapeTelegramHtml(sender.employeeName) +
+      ' (' + logic.escapeTelegramHtml(sender.employeeCode) + ')');
+  }
+  return '📩 <b>Bot-এ নতুন message</b>\n' + who.join(' · ') + '\n\n' +
+    logic.escapeTelegramHtml(text) + '\n\n' +
+    '↩️ Reply দিতে <b>এই message-টাতে reply</b> করুন, অথবা dashboard ' +
+    'Inbox থেকে reply দিন:\n' + baseUrl + '/dashboard/inbox';
+}
+/* Save one inbox message (in or out) and return the stored doc. */
+async function saveInboxMessage(database, doc) {
+  const full = Object.assign({ read: doc.direction === 'out',
+    createdAt: new Date() }, doc);
+  await database.collection('inboxMessages').insertOne(full);
+  return full;
+}
+/* Incoming free-text/media: save, ack the sender, alert the admin
+   (if one is set and it is not the sender themself). The alert
+   message id is stored on the inbox doc so the admin's Telegram
+   reply-to can be routed back to this user. */
+async function handleInboxMessage(database, cfg, req, msg, chat, subscriber, text, type) {
+  const sender = await inboxSenderInfo(database, chat.id, subscriber);
+  const saved = await saveInboxMessage(database, {
+    telegramChatId: String(chat.id), direction: 'in', type, text,
+    name: sender.name, username: sender.username, mobile: sender.mobile,
+    employeeCode: sender.employeeCode, employeeName: sender.employeeName,
+    telegramMessageId: msg.message_id || null, via: 'bot'
+  });
+  await sendTelegram(cfg, 'ধন্যবাদ, আপনার message পেয়েছি। ' +
+    'ACL Electrical থেকে reply দেওয়া হবে।', String(chat.id)).catch(() => {});
+  const settings = await getSettings(database);
+  let alerted = false;
+  if (settings.adminChatId && settings.adminChatId !== String(chat.id) && cfg.token) {
+    try {
+      const alert = await sendTelegram(cfg,
+        formatInboxAlert(sender, text, siteUrl(req)), settings.adminChatId);
+      alerted = true;
+      if (alert && alert.message_id) {
+        await database.collection('inboxMessages').updateOne(
+          { _id: saved._id },
+          { $set: { adminAlertMessageId: alert.message_id } }).catch(() => {});
+      }
+      /* Media itself goes to the admin too, right after the alert
+         text (reply-to stays on the alert text above it). */
+      if (type !== 'text' && msg.message_id) {
+        await telegramCall(cfg, 'copyMessage', {
+          chat_id: settings.adminChatId,
+          from_chat_id: chat.id, message_id: msg.message_id
+        }).catch(() => {});
+      }
+    } catch (e) { /* alert failure must not lose the saved message */ }
+  }
+  return { alerted };
+}
+/* Outgoing reply to a user (dashboard or admin's Telegram reply-to):
+   send via bot, then save in the thread. Throws if sending fails. */
+async function sendInboxReply(database, cfg, chatId, text, via) {
+  const sent = await sendTelegram(cfg, logic.escapeTelegramHtml(text), chatId);
+  const subscriber = await database.collection('subscribers')
+    .findOne({ telegramChatId: String(chatId) });
+  const sender = await inboxSenderInfo(database, chatId, subscriber);
+  await saveInboxMessage(database, {
+    telegramChatId: String(chatId), direction: 'out', type: 'text', text,
+    name: sender.name, username: sender.username, mobile: sender.mobile,
+    employeeCode: sender.employeeCode, employeeName: sender.employeeName,
+    telegramMessageId: sent && sent.message_id ? sent.message_id : null, via
+  });
+  return sent;
+}
+async function inboxUnreadCount(database) {
+  const rows = await database.collection('inboxMessages')
+    .find({ direction: 'in', read: false }, { projection: { _id: 1 } }).toArray();
+  return rows.length;
+}
+async function adminSubscriberInfo(database, settings) {
+  if (!settings.adminChatId) return null;
+  const sub = await database.collection('subscribers')
+    .findOne({ telegramChatId: settings.adminChatId });
+  return { telegramChatId: settings.adminChatId,
+    name: sub ? logic.subscriberDisplayName(sub) : 'নাম নেই',
+    username: str(sub && sub.telegramUsername),
+    mobile: str(sub && sub.mobile),
+    employeeCode: str(sub && sub.employeeCode) };
+}
+
 /* Insert dedupe log before sending; returns false if already sent. */
 async function claimReminder(database, key, picnic, reminder, employeeCode) {
   try {
@@ -595,7 +723,77 @@ module.exports = async (req, res) => {
           String(chat.id), { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
         return send(res, 200, { ok: true, subscriber: true });
       }
-      // /help or any other text: register/update + welcome.
+      const settings = await getSettings(database);
+      const isAdminChat = !!settings.adminChatId &&
+        settings.adminChatId === String(chat.id);
+
+      /* Admin replying (Telegram reply-to) to a forwarded inbox
+         alert: route the reply text to the original user. Only the
+         configured admin chat can do this; anyone else's reply-to
+         is just a normal inbox message. */
+      if (isAdminChat && text && msg.reply_to_message &&
+          msg.reply_to_message.message_id) {
+        const original = await database.collection('inboxMessages')
+          .findOne({ adminAlertMessageId: msg.reply_to_message.message_id });
+        if (original) {
+          await upsertSubscriber(database, msg, chat);
+          try {
+            await sendInboxReply(database, cfg, original.telegramChatId,
+              text.slice(0, 3500), 'admin-telegram');
+            await sendTelegram(cfg, '✅ Reply পাঠানো হয়েছে <b>' +
+              logic.escapeTelegramHtml(original.name || 'user') +
+              '</b>-এর কাছে।', String(chat.id)).catch(() => {});
+            return send(res, 200, { ok: true, inboxReply: true,
+              to: original.telegramChatId });
+          } catch (e) {
+            await sendTelegram(cfg, '⚠️ Reply পাঠানো যায়নি। ' +
+              'User হয়তো bot block করেছেন। Dashboard Inbox থেকে ' +
+              'আবার চেষ্টা করুন।', String(chat.id)).catch(() => {});
+            return send(res, 200, { ok: true, inboxReply: false });
+          }
+        }
+        await sendTelegram(cfg, 'এই message-এর reply কার কাছে যাবে ' +
+          'বোঝা যায়নি। Bot-এর পাঠানো "📩 Bot-এ নতুন message" alert-টাতে ' +
+          'reply করুন, অথবা dashboard Inbox থেকে reply দিন।',
+          String(chat.id)).catch(() => {});
+        return send(res, 200, { ok: true, inboxReply: false });
+      }
+
+      // /help or any other command: register/update + welcome.
+      if (text.startsWith('/')) {
+        await upsertSubscriber(database, msg, chat);
+        await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
+          { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
+        return send(res, 200, { ok: true, subscriber: true });
+      }
+
+      /* The admin's own plain text is not an inbox message (it would
+         alert themself); guide them instead. */
+      if (isAdminChat && text) {
+        await upsertSubscriber(database, msg, chat);
+        await sendTelegram(cfg, 'আপনি এই bot-এর <b>admin</b>। ' +
+          'কারো message এলে এখানে alert আসবে — ওই alert-এ reply দিলেই ' +
+          'reply টা ওই user-এর কাছে যাবে। Dashboard Inbox থেকেও ' +
+          'সব message দেখে reply দেওয়া যাবে।', String(chat.id))
+          .catch(() => {});
+        return send(res, 200, { ok: true, admin: true });
+      }
+
+      /* Free text or media from a subscriber/employee: save to the
+         inbox, acknowledge, and alert the admin. */
+      const media = inboxMediaOf(msg);
+      if (text || media) {
+        const subscriber = await upsertSubscriber(database, msg, chat);
+        const caption = str(msg.caption);
+        const inboxText = text ||
+          ('[' + media.label + ']' + (caption ? '\n' + caption : ''));
+        const r = await handleInboxMessage(database, cfg, req, msg, chat,
+          subscriber, inboxText.slice(0, 3500),
+          media && !text ? media.type : 'text');
+        return send(res, 200, { ok: true, inbox: true, alerted: r.alerted });
+      }
+
+      // Anything else (e.g. service message): register/update + welcome.
       await upsertSubscriber(database, msg, chat);
       await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
         { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
@@ -809,6 +1007,8 @@ module.exports = async (req, res) => {
         lastErrorDate: webhook.lastErrorDate,
         webhookError,
         groupReminder: settings.groupReminder,
+        admin: await adminSubscriberInfo(database, settings),
+        inboxUnread: await inboxUnreadCount(database),
         configured: telegramMissing(cfg).length === 0,
         missing: telegramMissing(cfg) });
     }
@@ -1025,6 +1225,151 @@ module.exports = async (req, res) => {
         { $set: { employeeCode: '', linkedBy: '', linkedAt: null,
           updatedAt: now } });
       return send(res, 200, { ok: true });
+    }
+    /* Bot inbox (admin only; never in the public API). Conversation
+       list grouped by user, thread view marks incoming read, reply
+       sends via the bot and saves. Admin recipient for Telegram
+       alerts is chosen from subscribers and stored in settings. */
+    if (parts[0] === 'inbox' && parts[1] === 'unread' && method === 'GET') {
+      return send(res, 200, { ok: true,
+        unread: await inboxUnreadCount(database) });
+    }
+    if (parts[0] === 'inbox' && method === 'GET' && parts.length === 1) {
+      const [messages, subscribers, settings] = await Promise.all([
+        database.collection('inboxMessages')
+          .find({}, { projection: { _id: 0 } }).toArray(),
+        database.collection('subscribers')
+          .find({}, { projection: { _id: 0 } }).toArray(),
+        getSettings(database)
+      ]);
+      messages.sort((a, b) =>
+        String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+      const subById = {};
+      subscribers.forEach((s) => { subById[String(s.telegramChatId)] = s; });
+      const byChat = {};
+      messages.forEach((m) => {
+        const id = String(m.telegramChatId);
+        if (!byChat[id]) {
+          byChat[id] = { telegramChatId: id, unread: 0, total: 0,
+            lastText: '', lastDirection: '', lastAt: null,
+            name: m.name || '', username: m.username || '',
+            mobile: m.mobile || '', employeeCode: m.employeeCode || '',
+            employeeName: m.employeeName || '' };
+        }
+        const c = byChat[id];
+        c.total++;
+        if (m.direction === 'in' && !m.read) c.unread++;
+        c.lastText = m.text || '';
+        c.lastDirection = m.direction;
+        c.lastAt = m.createdAt || null;
+        if (m.name) c.name = m.name;
+        if (m.username) c.username = m.username;
+        if (m.mobile) c.mobile = m.mobile;
+        if (m.employeeCode) {
+          c.employeeCode = m.employeeCode;
+          c.employeeName = m.employeeName || c.employeeName;
+        }
+      });
+      const conversations = Object.values(byChat).map((c) => {
+        const sub = subById[c.telegramChatId];
+        if (sub) {
+          c.name = logic.subscriberDisplayName(sub);
+          c.username = str(sub.telegramUsername) || c.username;
+          c.mobile = str(sub.mobile) || c.mobile;
+          if (sub.employeeCode) c.employeeCode = sub.employeeCode;
+          c.blocked = sub.status === 'blocked';
+        }
+        return c;
+      }).sort((a, b) =>
+        String(b.lastAt || '').localeCompare(String(a.lastAt || '')));
+      return send(res, 200, { ok: true, conversations,
+        unreadTotal: conversations.reduce((n, c) => n + c.unread, 0),
+        admin: await adminSubscriberInfo(database, settings),
+        subscribers: subscribers.map((s) => ({
+          telegramChatId: String(s.telegramChatId),
+          name: logic.subscriberDisplayName(s),
+          username: str(s.telegramUsername), mobile: str(s.mobile),
+          employeeCode: str(s.employeeCode),
+          status: s.status || 'active' })) });
+    }
+    if (parts[0] === 'inbox' && parts[1] === 'thread' &&
+        method === 'GET' && parts.length === 3) {
+      const chatId = str(decodeURIComponent(parts[2]));
+      if (!logic.isValidTelegramChatId(chatId)) {
+        return fail(res, 400, 'কার message দেখবেন, তালিকা থেকে বেছে নিন।');
+      }
+      const messages = await database.collection('inboxMessages')
+        .find({ telegramChatId: chatId }, { projection: { _id: 0 } })
+        .toArray();
+      messages.sort((a, b) =>
+        String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+      await database.collection('inboxMessages').updateMany(
+        { telegramChatId: chatId, direction: 'in', read: false },
+        { $set: { read: true, readAt: new Date() } });
+      const subscriber = await database.collection('subscribers')
+        .findOne({ telegramChatId: chatId });
+      const sender = await inboxSenderInfo(database, chatId, subscriber);
+      return send(res, 200, { ok: true, telegramChatId: chatId,
+        sender, blocked: !!(subscriber && subscriber.status === 'blocked'),
+        messages: messages.slice(-200),
+        unread: await inboxUnreadCount(database) });
+    }
+    if (parts[0] === 'inbox' && parts[1] === 'reply' && method === 'POST') {
+      const cfg = telegramConfig();
+      if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');
+      const body = await readBody(req);
+      const chatId = str(body.telegramChatId);
+      const text = str(body.text);
+      if (!logic.isValidTelegramChatId(chatId)) {
+        return fail(res, 400, 'কাকে reply দেবেন, তালিকা থেকে বেছে নিন।');
+      }
+      if (!text) return fail(res, 400, 'Reply-এর লেখা লিখুন, তারপর পাঠান।');
+      if (text.length > 3500) {
+        return fail(res, 400, 'Reply অনেক লম্বা। ৩৫০০ অক্ষরের মধ্যে রাখুন।');
+      }
+      try {
+        await sendInboxReply(database, cfg, chatId, text, 'dashboard');
+      } catch (e) {
+        if (e.telegramStatus === 403) {
+          await database.collection('subscribers').updateOne(
+            { telegramChatId: chatId },
+            { $set: { status: 'blocked', updatedAt: new Date() } })
+            .catch(() => {});
+          return fail(res, 400, 'Reply যায়নি — এই user bot block করেছেন।');
+        }
+        throw e;
+      }
+      return send(res, 200, { ok: true });
+    }
+    if (parts[0] === 'inbox' && parts[1] === 'admin' && method === 'POST') {
+      const body = await readBody(req);
+      const chatId = str(body.telegramChatId);
+      if (!chatId) {
+        await setSettings(database, { adminChatId: '' });
+        return send(res, 200, { ok: true, admin: null });
+      }
+      if (!logic.isValidTelegramChatId(chatId)) {
+        return fail(res, 400, 'Admin হিসেবে একজন subscriber বেছে নিন।');
+      }
+      const subscriber = await database.collection('subscribers')
+        .findOne({ telegramChatId: chatId });
+      if (!subscriber) {
+        return fail(res, 404, 'এই subscriber-কে পাওয়া যায়নি। ' +
+          'Admin-কে আগে @aclelectrical_bot-এ Start দিতে হবে।');
+      }
+      const settings = await setSettings(database, { adminChatId: chatId });
+      /* Tell the new admin in Telegram so they know alerts will come
+         here and how replying works. Failure does not unset admin. */
+      const cfg = telegramConfig();
+      if (cfg.token) {
+        await sendTelegram(cfg, '✅ আপনি <b>ACL Electrical</b> bot-এর ' +
+          '<b>admin</b> হিসেবে set হয়েছেন। কেউ bot-এ message লিখলে ' +
+          'এখানে alert আসবে — ওই alert-এ reply দিলেই reply টা ওই ' +
+          'user-এর কাছে যাবে। Dashboard Inbox থেকেও reply দেওয়া যাবে।',
+          chatId).catch(() => {});
+      }
+      return send(res, 200, { ok: true,
+        admin: await adminSubscriberInfo(database, settings) });
     }
     if (parts[0] === 'notice' && parts[1] === 'send' && method === 'POST') {
       const cfg = telegramConfig();

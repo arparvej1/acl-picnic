@@ -570,7 +570,7 @@
   }
 
   /* --- Dashboard routes: every section has its own URL --- */
-  var DASHBOARD_SECTIONS = ['overview', 'picnics', 'employees', 'subscribers', 'excel', 'telegram'];
+  var DASHBOARD_SECTIONS = ['overview', 'picnics', 'employees', 'subscribers', 'inbox', 'excel', 'telegram'];
   function normalizePath(path){
     var p = String(path || '/').split('?')[0].split('#')[0];
     if (p.charAt(0) !== '/') p = '/' + p;

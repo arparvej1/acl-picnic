@@ -60,6 +60,7 @@
         <a class="tab" data-tab="picnics" href="/dashboard/picnics">পিকনিক</a>
         <a class="tab" data-tab="employees" href="/dashboard/employees">Employee List</a>
         <a class="tab" data-tab="subscribers" href="/dashboard/subscribers">Subscriber</a>
+        <a class="tab" data-tab="inbox" href="/dashboard/inbox">📩 Inbox<span id="inboxBadge" class="tab-badge hidden"></span></a>
         <a class="tab" data-tab="excel" href="/dashboard/excel">Excel Import / Export</a>
         <a class="tab" data-tab="telegram" href="/dashboard/telegram">Telegram Reminder</a>
       </nav>
@@ -127,6 +128,24 @@
       </div>
       <h3>আগে পাঠানো notice</h3>
       <div id="noticeHistory"><p class="hint">এখনো কোনো notice পাঠানো হয়নি।</p></div>
+    </div>
+
+    <div id="tab-inbox" class="tab-body hidden">
+      <p class="hint">কেউ <b>@aclelectrical_bot</b>-এ কিছু লিখলেই message এখানে আসবে,
+      আর admin-এর personal Telegram-এও alert যাবে। Reply এখান থেকে দেওয়া যাবে,
+      অথবা Telegram-এ alert message-টাতে reply দিলেও reply টা ওই user-এর কাছে bot থেকে যাবে।</p>
+      <div id="inboxAdminBox"></div>
+      <div class="row-between">
+        <input id="inboxSearch" type="search" placeholder="খুঁজুন: নাম, username, mobile…">
+        <button id="btnInboxRefresh" class="btn" type="button">↻ Refresh</button>
+      </div>
+      <div id="inboxSummary" class="hint">Inbox লোড হচ্ছে…</div>
+      <div class="inbox-layout">
+        <div id="inboxList" class="inbox-list"></div>
+        <div id="inboxThread" class="inbox-thread">
+          <p class="hint">বাম দিকের তালিকা থেকে একজনকে বেছে নিলে তার সাথে সব message এখানে দেখা যাবে।</p>
+        </div>
+      </div>
     </div>
 
     <div id="tab-excel" class="tab-body hidden">

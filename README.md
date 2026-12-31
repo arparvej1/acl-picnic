@@ -27,7 +27,7 @@ Excel import/export with preview, PDF printing, and per-event custom reminders.
   password login, then add, edit, and delete picnics one by one.
   Every dashboard section has its own URL: `/dashboard` (overview with
   summary counts), `/dashboard/picnics`, `/dashboard/employees`,
-  `/dashboard/subscribers`, `/dashboard/excel`, and `/dashboard/telegram`. Direct visits and
+  `/dashboard/subscribers`, `/dashboard/inbox`, `/dashboard/excel`, and `/dashboard/telegram`. Direct visits and
   refreshes work on each URL, browser back/forward works, and opening
   one while signed out returns you to that same page after login.
   Undated picnics are pinned to the top with a "তারিখ দিতে হবে" (date needed)
@@ -80,7 +80,7 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
 - **Login** is at `/login` (username from `ADMIN_USERNAME`, default `admin`;
   password from `ADMIN_PASSWORD`); **dashboard** sections live at
   `/dashboard` (overview), `/dashboard/picnics`, `/dashboard/employees`,
-  `/dashboard/subscribers`, `/dashboard/excel` and `/dashboard/telegram`. Opening any of them
+  `/dashboard/subscribers`, `/dashboard/inbox`, `/dashboard/excel` and `/dashboard/telegram`. Opening any of them
   while signed out redirects to `/login?next=<that page>` and returns
   there after login. Unknown dashboard sub-paths fall back to
   `/dashboard`.
@@ -154,6 +154,17 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /dashboard/<sect
   mobile-number mismatch are warned about before confirming, and the
   link can be removed again ("Connect বাদ দিন"). After linking, the
   employee counts as Telegram-connected everywhere.
+- **Bot inbox:** free-text or media (photo/file/sticker/voice/…) sent to
+  the bot outside the name/mobile flows is saved to `inboxMessages`,
+  acknowledged in Bengali, and alerted to the admin's personal Telegram
+  (admin chosen from subscribers in Dashboard → Inbox
+  `/dashboard/inbox`, stored in settings; media is copied to the admin
+  too). The admin can reply from the dashboard thread view, or by
+  replying (Telegram reply-to) to the alert message — the alert's
+  message ID maps back to the original user, and only the configured
+  admin chat can route a reply this way. Inbox shows conversation list,
+  unread badge/count, search, in/out thread bubbles, and mark-read on
+  open. Inbox data is admin-only and never in the public API.
 - **Branding:** the ACL Electrical logo (`public/logo.png`) is shown
   in the site header, login card, dashboard header, picnic detail
   header/footer and site footer; `public/favicon.png` is the favicon,
@@ -289,7 +300,8 @@ Rules:
    আর `IMGBB_API_KEY`। তারপর Deploy। Admin login: `/login`, dashboard:
    `/dashboard` (সারসংক্ষেপ), `/dashboard/picnics` (পিকনিক),
    `/dashboard/employees` (Employee List), `/dashboard/subscribers`
-   (Subscriber — notice পাঠানো), `/dashboard/excel`
+   (Subscriber — notice পাঠানো), `/dashboard/inbox`
+   (Inbox — bot-এ আসা message ও reply), `/dashboard/excel`
    (Excel Import/Export), `/dashboard/telegram` (Telegram Reminder) —
    প্রতিটার আলাদা URL, সরাসরি খোলা যাবে।
 4. **প্রথম তথ্য:** site খুলে Admin Login করে `acl-picnic-initial-import.xlsx`
