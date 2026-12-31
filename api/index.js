@@ -222,6 +222,168 @@ async function nextPicnicCode(database) {
 }
 
 
+
+/* --- Muse access key API ---
+   Lets Muse add/update picnics, attendees and employees directly
+   (owner sends a poster image + attendee names in chat) without
+   zip/Excel/tab. Guarded by env MUSE_API_KEY (Bearer token or
+   x-api-key header, constant-time compare, never logged).
+   Unset/blank key = API disabled. Scope is deliberately narrow:
+   NO delete, NO notice sending, NO inbox/subscriber data, NO
+   admin/settings access, and telegramChatId is never exposed. */
+const claudeHits = new Map(); // ip -> {count, resetAt, fails}
+function claudeRateLimited(req, failed) {
+  const ip = String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim();
+  const now = Date.now();
+  let rec = claudeHits.get(ip);
+  if (!rec || rec.resetAt < now) {
+    rec = { count: 0, fails: 0, resetAt: now + 60 * 1000 };
+    claudeHits.set(ip, rec);
+  }
+  rec.count++;
+  if (failed) rec.fails++;
+  if (claudeHits.size > 1000) claudeHits.clear();
+  return rec.count > 120 || rec.fails > 20;
+}
+function claudeAuth(req) {
+  const key = process.env.MUSE_API_KEY || '';
+  if (!key.trim()) return 'disabled';
+  const auth = String(req.headers.authorization || '');
+  const given = auth.startsWith('Bearer ') ? auth.slice(7)
+    : String(req.headers['x-api-key'] || '');
+  if (!given) return 'bad';
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(key).digest();
+  return crypto.timingSafeEqual(a, b) ? 'ok' : 'bad';
+}
+function claudeEmployee(e) {
+  return { code: e.code, name: e.name, mobile: e.mobile,
+    designation: e.designation, telegramConnected: !!e.telegramChatId };
+}
+async function claudeList(database) {
+  const data = await listData(database, false);
+  const raw = await database.collection('employees')
+    .find({}, { projection: { code: 1, telegramChatId: 1 } }).toArray();
+  const connected = {};
+  raw.forEach((e) => { connected[e.code] = !!e.telegramChatId; });
+  data.employees = data.employees.map((e) =>
+    Object.assign({}, e, { telegramConnected: !!connected[e.code] }));
+  data.picnics.forEach((p) => {
+    p.attendees = (p.attendees || []).map((a) =>
+      Object.assign({}, a, { telegramConnected: !!connected[a.code] }));
+    delete p.createdAt; delete p.updatedAt;
+  });
+  data.picnics.sort((a, b) =>
+    String(a.date || '0000').localeCompare(String(b.date || '0000')) ||
+    String(a.code).localeCompare(String(b.code)));
+  return data;
+}
+/* Only fields actually present in the body become "incoming";
+   mergeFields then preserves existing values for blank/missing
+   fields (so Muse can update only attendees or only the date),
+   and CLEAR clears a field intentionally. */
+function normalizeClaudePicnic(body) {
+  const out = {};
+  const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
+  const clearable = (k, fn) => {
+    if (!has(k)) return;
+    out[k] = str(body[k]).toUpperCase() === 'CLEAR' ? 'CLEAR' : fn(body[k]);
+  };
+  clearable('slug', (v) => logic.normalizeSlug(v));
+  ['association', 'event', 'venue', 'address', 'chiefGuest', 'note']
+    .forEach((k) => clearable(k, (v) => str(v)));
+  clearable('date', (v) => logic.normalizeDate(v));
+  clearable('time', (v) => logic.normalizeTime(v));
+  if (has('posterLinks') || has('posterLink')) {
+    const raw = has('posterLinks') ? body.posterLinks : body.posterLink;
+    out.posterLinks = (typeof raw === 'string' &&
+      raw.trim().toUpperCase() === 'CLEAR')
+      ? 'CLEAR' : logic.parsePosterLinks(raw);
+  }
+  clearable('attendeeCodes', (v) => logic.parseAttendeeCodes(v));
+  clearable('reminders', (v) => logic.parseReminders(v));
+  return out;
+}
+async function assertAttendeesExist(database, codes) {
+  if (!codes || !codes.length) return;
+  const raw = await database.collection('employees')
+    .find({}, { projection: { code: 1 } }).toArray();
+  const known = new Set(raw.map((e) => e.code));
+  const unknown = codes.filter((c) => !known.has(c));
+  if (unknown.length) {
+    const err = new Error('এই attendee code গুলো employee list-এ নেই: ' +
+      unknown.join(', ') + '। আগে employee যোগ করুন, অথবা ঠিক code দিন।');
+    err.statusCode = 400;
+    throw err;
+  }
+}
+async function claudeUpsertPicnic(database, code, body) {
+  const existing = await database.collection('picnics').findOne({ code });
+  const incoming = normalizeClaudePicnic(body || {});
+  const merged = logic.mergeFields(existing, incoming, logic.PICNIC_FIELDS);
+  merged.posterLinks = logic.parsePosterLinks(merged.posterLinks);
+  merged.posterLink = merged.posterLinks[0] || '';
+  merged.attendeeCodes = logic.parseAttendeeCodes(merged.attendeeCodes);
+  merged.reminders = logic.parseReminders(merged.reminders);
+  validatePicnic(merged, code);
+  if (Object.prototype.hasOwnProperty.call(incoming, 'attendeeCodes')) {
+    await assertAttendeesExist(database, merged.attendeeCodes);
+  }
+  merged.slug = resolveSlug(merged.slug, code, merged.date,
+    await slugMap(database));
+  if (!existing && merged.date && !merged.reminders.length &&
+      !(typeof incoming.reminders === 'string')) {
+    merged.reminders = [{ daysBefore: 2, time: '09:00' },
+      { daysBefore: 0, time: '07:00' }];
+  }
+  await database.collection('picnics').updateOne({ code }, {
+    $set: Object.assign({}, merged, { updatedAt: new Date() }),
+    $setOnInsert: { code, createdAt: new Date() }
+  }, { upsert: true });
+  const all = await allPicnics(database);
+  const dup = logic.findDuplicate(all,
+    Object.assign({ code }, merged));
+  const data = await claudeList(database);
+  const picnic = data.picnics.find((p) => p.code === code);
+  return { picnic, created: !existing,
+    warning: dup ? 'সতর্কবার্তা: একই সমিতি + একই তারিখের আরেকটা পিকনিক ' +
+      'আগেই আছে (' + dup.code + ')। Duplicate হলে dashboard থেকে মুছে দিন।'
+      : '' };
+}
+async function nextEmployeeCode(database) {
+  const all = await database.collection('employees')
+    .find({}, { projection: { code: 1 } }).toArray();
+  let max = 0;
+  all.forEach((e) => {
+    const m = String(e.code || '').match(/^EMP-(\d+)$/i);
+    if (m) max = Math.max(max, Number(m[1]));
+  });
+  return 'EMP-' + String(max + 1).padStart(3, '0');
+}
+async function claudeUpsertEmployee(database, code, body) {
+  const existing = await database.collection('employees').findOne({ code });
+  const has = (k) => Object.prototype.hasOwnProperty.call(body || {}, k);
+  const pick = (k) => {
+    if (!has(k)) return existing ? (existing[k] || '') : '';
+    const v = str(body[k]);
+    if (v.toUpperCase() === 'CLEAR') return '';
+    return v || (existing ? (existing[k] || '') : '');
+  };
+  const doc = { name: pick('name'), mobile: pick('mobile'),
+    designation: pick('designation') };
+  if (!doc.name) {
+    const err = new Error('Employee-র নাম দিতে হবে।');
+    err.statusCode = 400;
+    throw err;
+  }
+  await database.collection('employees').updateOne({ code }, {
+    $set: Object.assign({}, doc, { updatedAt: new Date() }),
+    $setOnInsert: { code, telegramChatId: '', createdAt: new Date() }
+  }, { upsert: true });
+  const saved = await database.collection('employees').findOne({ code });
+  return { employee: claudeEmployee(saved), created: !existing };
+}
+
 /* --- Telegram reminders (@aclelectrical_bot) --- */
 function telegramConfig() {
   return {
@@ -842,6 +1004,77 @@ module.exports = async (req, res) => {
       return send(res, 200, { ok: true, admin: false });
     }
 
+
+    /* Muse access key API: scoped picnic/attendee/employee writes.
+       Anything outside the listed routes is refused, even with a
+       valid key (no delete/notice/inbox/subscribers/settings). */
+    if (parts[0] === 'claude') {
+      const authState = claudeAuth(req);
+      if (authState === 'disabled') {
+        return fail(res, 503, 'Muse access বন্ধ আছে: Vercel-এ MUSE_API_KEY ' +
+          'সেট করা হয়নি। চালু করতে Vercel-এর Environment Variables-এ ' +
+          'MUSE_API_KEY বসিয়ে redeploy করুন।');
+      }
+      if (claudeRateLimited(req, authState !== 'ok')) {
+        return fail(res, 429, 'অনেক বেশি চেষ্টা হয়েছে। একটু পরে আবার চেষ্টা করুন।');
+      }
+      if (authState !== 'ok') return fail(res, 401, 'Muse access key ঠিক নেই।');
+      const database = await db();
+      if (method === 'GET' &&
+          (parts.length === 1 || parts[1] === 'status' ||
+           parts[1] === 'picnics' || parts[1] === 'employees')) {
+        const data = await claudeList(database);
+        return send(res, 200, { ok: true, enabled: true,
+          picnics: data.picnics, employees: data.employees });
+      }
+      if (parts[1] === 'picnics' && method === 'POST' && parts.length === 2) {
+        const body = await readBody(req);
+        const code = body.code ? cleanCode(body.code, 'Picnic Code')
+          : await nextPicnicCode(database);
+        const r = await claudeUpsertPicnic(database, code, body);
+        return send(res, 200, Object.assign({ ok: true, code }, r));
+      }
+      if (parts[1] === 'picnics' && parts.length === 3 &&
+          (method === 'PUT' || method === 'PATCH' || method === 'POST')) {
+        const code = cleanCode(decodeURIComponent(parts[2]), 'Picnic Code');
+        const body = await readBody(req);
+        const r = await claudeUpsertPicnic(database, code, body);
+        return send(res, 200, Object.assign({ ok: true, code }, r));
+      }
+      if (parts[1] === 'picnics' && parts.length === 4 &&
+          parts[3] === 'attendees' && method === 'POST') {
+        const code = cleanCode(decodeURIComponent(parts[2]), 'Picnic Code');
+        const body = await readBody(req);
+        const codes = logic.parseAttendeeCodes(
+          body.attendeeCodes !== undefined ? body.attendeeCodes : body.codes);
+        const existing = await database.collection('picnics')
+          .findOne({ code });
+        if (!existing) return fail(res, 404, 'এই পিকনিকটা পাওয়া যায়নি: ' + code);
+        await assertAttendeesExist(database, codes);
+        await database.collection('picnics').updateOne({ code },
+          { $set: { attendeeCodes: codes, updatedAt: new Date() } });
+        const data = await claudeList(database);
+        return send(res, 200, { ok: true, code,
+          picnic: data.picnics.find((p) => p.code === code) });
+      }
+      if (parts[1] === 'employees' && method === 'POST' && parts.length === 2) {
+        const body = await readBody(req);
+        const code = body.code ? cleanCode(body.code, 'Employee Code')
+          : await nextEmployeeCode(database);
+        const r = await claudeUpsertEmployee(database, code, body);
+        return send(res, 200, Object.assign({ ok: true, code }, r));
+      }
+      if (parts[1] === 'employees' && parts.length === 3 &&
+          (method === 'PUT' || method === 'PATCH' || method === 'POST')) {
+        const code = cleanCode(decodeURIComponent(parts[2]), 'Employee Code');
+        const body = await readBody(req);
+        const r = await claudeUpsertEmployee(database, code, body);
+        return send(res, 200, Object.assign({ ok: true, code }, r));
+      }
+      return fail(res, 403, 'Muse access দিয়ে এই কাজ করা যাবে না। ' +
+        'শুধু পিকনিক/attendee/employee যোগ ও update করা যাবে।');
+    }
+
     const database = await db();
 
     if (parts[0] === 'picnics' && method === 'GET' && parts.length === 1) {
@@ -1009,6 +1242,7 @@ module.exports = async (req, res) => {
         groupReminder: settings.groupReminder,
         admin: await adminSubscriberInfo(database, settings),
         inboxUnread: await inboxUnreadCount(database),
+        claudeAccessSet: !!(process.env.MUSE_API_KEY || '').trim(),
         configured: telegramMissing(cfg).length === 0,
         missing: telegramMissing(cfg) });
     }

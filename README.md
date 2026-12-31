@@ -213,6 +213,7 @@ Then open the local URL, log in as admin, and import
 | `TELEGRAM_CHAT_ID` | No | Employee Telegram group chat ID — only needed if the group-reminder toggle is turned on |
 | `CRON_SECRET` | For Telegram reminders | Secret Vercel Cron sends as `Authorization: Bearer …` |
 | `SITE_URL` | No | Base URL for links in reminder messages (defaults to request host) |
+| `MUSE_API_KEY` | No | Enables the scoped Muse API below; unset/blank = disabled. Long random secret, set only in Vercel, never shared in chat |
 
 Never commit real values — `.env` is git-ignored; only `.env.example`
 (placeholders) is in the repo.
@@ -254,10 +255,63 @@ Rules:
 - Export produces the same format (poster image links, one per line in the cell), so you can export, edit,
   and re-import to update.
 
+## Muse API (direct updates from chat)
+
+With `MUSE_API_KEY` set in Vercel, Muse can add/update picnics,
+attendees and employees directly — the owner just sends a poster image
+and attendee names in chat; no zip, Excel import or dashboard tab
+needed. Auth is `Authorization: Bearer <key>` (or `x-api-key: <key>`),
+compared in constant time and never logged. Unset/blank key disables
+the API (`503`); a wrong key gets `401`. Basic per-IP rate limiting
+applies. Dashboard → Telegram Reminder shows whether Muse access is
+on (never the key); to disable it, delete `MUSE_API_KEY` in Vercel and
+redeploy.
+
+Scope is deliberately narrow: **no delete, no notice sending, no
+inbox/subscriber data, no admin/settings access**, and employee
+Telegram chat IDs are never exposed (only a `telegramConnected`
+boolean).
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/claude/status` | List picnics (incl. attendee codes, slug, posterLinks, reminders) + employees (code/name/mobile/designation/telegramConnected) |
+| `POST /api/claude/picnics` | Create a picnic (code optional, auto `PIC-###`); same code again = update |
+| `PUT`/`PATCH /api/claude/picnics/<code>` | Update (or create) by code; blank/missing fields preserve existing values, `CLEAR` clears a field |
+| `POST /api/claude/picnics/<code>/attendees` | Replace attendee list: `{"attendeeCodes":["EMP-001"]}` (empty list clears) |
+| `POST /api/claude/employees` | Add/update employee by code (code optional, auto `EMP-###`) |
+| `PUT`/`PATCH /api/claude/employees/<code>` | Update employee name/mobile/designation; blank preserves |
+
+Picnic fields: `association, event, date` (optional, `YYYY-MM-DD`),
+`time, venue, address, chiefGuest, note, slug` (optional, auto-generated,
+duplicates rejected `409`), `posterLinks[]`, `attendeeCodes[]`
+(unknown codes rejected with the list), `reminders[]`
+(`[{daysBefore, time}]` or `"2d 09:00, 0d 07:00"`; a new dated picnic
+without reminders gets the default 2-days-before 09:00 + day-of 07:00).
+A same-association + same-date picnic under another code returns a
+duplicate `warning` in the response.
+
+```bash
+KEY="<your MUSE_API_KEY>"   # placeholder — real key lives only in Vercel
+curl -s https://acl-picnic.vercel.app/api/claude/status \
+  -H "Authorization: Bearer $KEY"
+
+curl -s -X POST https://acl-picnic.vercel.app/api/claude/picnics \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"association":"উদাহরণ সমিতি","event":"বার্ষিক বনভোজন","date":"2027-01-09",
+       "venue":"উদাহরণ পার্ক","posterLinks":["https://example.com/poster.jpg"],
+       "attendeeCodes":["EMP-001"]}'
+
+# Update only the attendees of an existing picnic:
+curl -s -X POST https://acl-picnic.vercel.app/api/claude/picnics/PIC-001/attendees \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"attendeeCodes":["EMP-001","EMP-002"]}'
+```
+
 ## Security notes
 
-- The public link is read-only; all writes require the admin session cookie,
-  verified on the server for every mutation.
+- The public link is read-only; dashboard writes require the admin session
+  cookie, verified on the server for every mutation. The only other write
+  path is the scoped Muse API above, guarded by `MUSE_API_KEY`.
 - The session cookie is HMAC-signed and `httpOnly`; the admin password and
   all secrets live only in environment variables.
 - Attendee mobile numbers are intentionally visible on the public link for

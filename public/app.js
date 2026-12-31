@@ -1258,6 +1258,15 @@ async function loadTelegramStatus() {
       (d.inboxUnread
         ? '<div>📩 Inbox-এ <b>' + bnNum(d.inboxUnread) +
           'টি message পড়া হয়নি</b>।</div>' : '') +
+      (d.claudeAccessSet
+        ? '<div>🤖 <b>Muse access চালু আছে</b> — Muse chat-এ ছবি আর ' +
+          'কে কে যাবেন বললেই website-এ পিকনিক/attendee update করে দিতে ' +
+          'পারবে। বন্ধ করতে Vercel-এর Environment Variables থেকে ' +
+          'MUSE_API_KEY মুছে redeploy করুন।</div>'
+        : '<div>🤖 <b>Muse access বন্ধ আছে</b> — Muse সরাসরি website ' +
+          'update করতে পারবে না। চালু করতে Vercel-এর Environment ' +
+          'Variables-এ MUSE_API_KEY (লম্বা গোপন লেখা) বসিয়ে redeploy ' +
+          'করুন। Key chat-এ কাউকে দেবেন না।</div>') +
       (d.configured
         ? '<div>✅ Private Telegram reminder চালু আছে — poster ছবি, যারা যাবেন তাদের নাম + phone number আর link-সহ যাবে।</div>'
         : '<div>⚠️ এখনো চালু হয়নি: ' + esc(d.missing.join(', ')) + ' বসাতে হবে।</div>');
