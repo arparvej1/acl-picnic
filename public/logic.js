@@ -7,7 +7,7 @@
 
   var PICNIC_FIELDS = ['slug', 'association', 'event', 'date', 'time', 'venue', 'address',
     'chiefGuest', 'posterLinks', 'attendeeCodes', 'reminders', 'note'];
-  var EMPLOYEE_FIELDS = ['name', 'mobile', 'designation'];
+  var EMPLOYEE_FIELDS = ['name', 'mobile', 'designation', 'telegramChatId'];
   var ARRAY_FIELDS = { attendeeCodes: true, reminders: true, posterLinks: true };
 
   function isBlank(v) {
@@ -311,8 +311,34 @@
       return parts.minutes>=rem && parts.minutes<rem+30;
     }).map(function(r){return {daysBefore:Number(r.daysBefore),time:String(r.time)};});
   }
-  function reminderKey(picnic, reminder){
-    return [picnic.code,picnic.date,reminder.daysBefore+'d',reminder.time].join('|');
+  /* Dedupe key. Group reminders keep the original key shape; private
+     reminders add the employee code so each attendee is tracked
+     separately. Picnic date is part of the key, so a date change
+     allows a fresh reminder. */
+  function reminderKey(picnic, reminder, employeeCode){
+    var base=[picnic.code,picnic.date,reminder.daysBefore+'d',reminder.time].join('|');
+    return employeeCode ? base+'|emp:'+employeeCode : base;
+  }
+  /* Telegram /start deep-link parameter: only A-Za-z0-9_- allowed,
+     max 64 chars. Employee codes already fit; anything else becomes _. */
+  function telegramStartParam(code){
+    return String(code||'').trim().replace(/[^A-Za-z0-9_-]/g,'_').slice(0,64);
+  }
+  function telegramConnectLink(code){
+    return 'https://t.me/aclelectrical_bot?start='+telegramStartParam(code);
+  }
+  function isValidTelegramChatId(v){
+    return /^-?\d+$/.test(String(v===undefined||v===null?'':v).trim());
+  }
+  /* Bangladesh mobile -> 01XXXXXXXXX, or '' when not recognizable.
+     Accepts +8801..., 8801..., 01..., spaces/dashes, Bengali digits. */
+  function normalizeBdMobile(v){
+    var s=String(v===undefined||v===null?'':v)
+      .replace(/[০-৯]/g,function(d){return String(BN_DIGITS_TG.indexOf(d));})
+      .replace(/\D/g,'');
+    if(s.length===13&&s.indexOf('8801')===0) s='0'+s.slice(3);
+    else if(s.length===10&&s.charAt(0)==='1') s='0'+s;
+    return /^01\d{9}$/.test(s)?s:'';
   }
   function escapeTelegramHtml(v){
     return String(v===undefined||v===null?'':v)
@@ -323,10 +349,13 @@
     var dt=new Date(Date.UTC(a[0],a[1]-1,a[2]));
     return bnNumTg(a[2])+' '+BN_MONTHS_TG[a[1]-1]+' '+bnNumTg(a[0])+', '+BN_DAYS_TG[dt.getUTCDay()];
   }
-  function formatTelegramMessage(picnic, reminder, siteUrl){
+  function formatTelegramMessage(picnic, reminder, siteUrl, employee){
     var d=Number(reminder.daysBefore);
     var heading=d===0?'আজ পিকনিক':d===1?'আগামীকাল পিকনিক':bnNumTg(d)+' দিন পর পিকনিক';
     var lines=['🔔 <b>'+heading+'</b>',''];
+    if(employee&&employee.name){
+      lines.push('প্রিয় '+escapeTelegramHtml(employee.name)+',','');
+    }
     if(picnic.association) lines.push('<b>'+escapeTelegramHtml(picnic.association)+'</b>');
     if(picnic.event) lines.push(escapeTelegramHtml(picnic.event));
     if(picnic.date) lines.push('📅 '+formatDateBnTg(picnic.date)+
@@ -379,6 +408,10 @@
     dhakaParts: dhakaParts,
     dueReminders: dueReminders,
     reminderKey: reminderKey,
+    telegramStartParam: telegramStartParam,
+    telegramConnectLink: telegramConnectLink,
+    isValidTelegramChatId: isValidTelegramChatId,
+    normalizeBdMobile: normalizeBdMobile,
     escapeTelegramHtml: escapeTelegramHtml,
     formatTelegramMessage: formatTelegramMessage,
     isCronAuthorized: isCronAuthorized

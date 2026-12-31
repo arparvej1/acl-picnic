@@ -85,15 +85,30 @@ vercel.json        Rewrites /picnic/<slug>, /login, /dashboard, /api/*
 - **PDF export** uses a dedicated print stylesheet (`window.print()`), so the
   list can be saved or printed as a clean document.
 - **Reminders** are stored per picnic in the database and travel with the
-  Excel export. **Telegram reminders** are sent to the employee group by
-  @aclelectrical_bot: Vercel Cron calls `/api/telegram-reminders`
-  (protected by `CRON_SECRET`) daily at 01:00 and 03:00 UTC
-  (= 07:00 and 09:00 Asia/Dhaka), due reminders are selected from each
-  picnic's reminder settings (default 2 days before 09:00 and picnic day
-  07:00; custom per-picnic reminders are honored), and a `reminderLog`
-  collection guarantees each reminder is sent only once. Dashboard →
-  Telegram Reminder shows configuration status, sends a test message, and
-  finds the group Chat ID. Note: Vercel Hobby cron runs at most daily per
+  Excel export. **Telegram reminders** are sent as **private messages to
+  the picnic's attendees only** by @aclelectrical_bot, so nobody else is
+  disturbed. Each employee connects once, in either of two ways:
+  (1) a personal link (`https://t.me/aclelectrical_bot?start=<employeeCode>`,
+  copy buttons in Dashboard → Employee List), or (2) opening
+  @aclelectrical_bot, pressing Start and sharing their own mobile number
+  via the bot's contact button — the webhook matches the number against
+  the employee list (own number only; no match or multiple matches are
+  refused with a Bengali reply) and confirms the connection. Both hit
+  `/api/telegram-webhook` (protected by `TELEGRAM_WEBHOOK_SECRET`), which
+  stores that employee's chat ID. The dashboard can copy a ready-to-forward
+  Bengali instruction message for the mobile-share method. Vercel Cron calls
+  `/api/telegram-reminders` (protected by `CRON_SECRET`) daily at 01:00
+  and 03:00 UTC (= 07:00 and 09:00 Asia/Dhaka), due reminders are
+  selected from each picnic's reminder settings (default 2 days before
+  09:00 and picnic day 07:00; custom per-picnic reminders are honored),
+  attendees who have not connected Telegram are skipped and reported,
+  and a `reminderLog` collection guarantees each reminder is sent only
+  once per employee. Sending a copy to the employee group is available
+  as a dashboard toggle, **off by default**. Dashboard → Telegram
+  Reminder shows configuration status, activates the webhook, sends
+  private/group test messages, lists upcoming attendees who are not
+  connected, and finds the group Chat ID (the finder stops working once
+  the webhook is set — that is expected). Note: Vercel Hobby cron runs at most daily per
   job and timing can drift a few minutes; custom reminder times other
   than 07:00/09:00 need extra cron entries in `vercel.json`.
 
@@ -136,7 +151,8 @@ Then open the local URL, log in as admin, and import
 | `SESSION_SECRET` | No | Secret for signing the session cookie (falls back to `ADMIN_PASSWORD`) |
 | `IMGBB_API_KEY` | No | Enables poster image upload to ImgBB; without it, posters are link-only |
 | `TELEGRAM_BOT_TOKEN` | For Telegram reminders | BotFather token for @aclelectrical_bot (secret, never commit) |
-| `TELEGRAM_CHAT_ID` | For Telegram reminders | Employee Telegram group chat ID (find it in Dashboard → Telegram Reminder) |
+| `TELEGRAM_WEBHOOK_SECRET` | For Telegram reminders | Secret Telegram sends back on webhook calls; set it, redeploy, then press "Webhook চালু করুন" in Dashboard → Telegram Reminder |
+| `TELEGRAM_CHAT_ID` | No | Employee Telegram group chat ID — only needed if the group-reminder toggle is turned on |
 | `CRON_SECRET` | For Telegram reminders | Secret Vercel Cron sends as `Authorization: Bearer …` |
 | `SITE_URL` | No | Base URL for links in reminder messages (defaults to request host) |
 
@@ -152,7 +168,7 @@ The workbook has two sheets. A ready-to-try fictional example is in
 `Code, Slug, Association, Event, Date, Time, Venue, Address, Chief Guest, Poster Link, Attendee Codes, Reminders, Note`
 
 **Employees** columns:
-`Code, Name, Mobile, Designation`
+`Code, Name, Mobile, Designation, Telegram Chat ID` (last one optional; normally filled by the connect link, blank preserves, `CLEAR` disconnects)
 
 Rules:
 
@@ -188,6 +204,9 @@ Rules:
   all secrets live only in environment variables.
 - Attendee mobile numbers are intentionally visible on the public link for
   this internal use case — keep that in mind before sharing the link widely.
+- Employee Telegram chat IDs/usernames are admin-only and never appear on
+  public pages or in the public API. Connect links are personal: send each
+  employee only their own link, not the whole list in a group.
 - Use a dedicated database for this app, separate from any production system.
 
 ## Roadmap

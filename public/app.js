@@ -11,7 +11,7 @@ const FIELD_LABELS = {
   slug: 'SEO URL (Slug)', association: 'সমিতি', event: 'অনুষ্ঠান', date: 'তারিখ', time: 'সময়', venue: 'স্থান',
   address: 'ঠিকানা', chiefGuest: 'প্রধান অতিথি', posterLink: 'ছবি (Poster Link)', posterLinks: 'ছবি (Poster Link)',
   attendeeCodes: 'কে কে যাবে', reminders: 'Reminder', note: 'Note',
-  name: 'নাম', mobile: 'মোবাইল', designation: 'পদবী'
+  name: 'নাম', mobile: 'মোবাইল', designation: 'পদবী', telegramChatId: 'Telegram Chat ID'
 };
 
 function bnNum(s) { return String(s).replace(/[0-9]/g, (d) => BN_DIGITS[Number(d)]); }
@@ -65,6 +65,16 @@ async function sharePicnicLink(p) {
     t.value = url; document.body.appendChild(t); t.select();
     try { document.execCommand('copy'); toast('✅ Link copy হয়েছে: ' + url); }
     catch (err) { toast(url); }
+    document.body.removeChild(t);
+  }
+}
+async function copyText(text, okMsg) {
+  try { await navigator.clipboard.writeText(text); toast(okMsg || '✅ Copy হয়েছে।'); }
+  catch (e) {
+    const t = document.createElement('textarea');
+    t.value = text; document.body.appendChild(t); t.select();
+    try { document.execCommand('copy'); toast(okMsg || '✅ Copy হয়েছে।'); }
+    catch (err) { toast(text); }
     document.body.removeChild(t);
   }
 }
@@ -163,8 +173,12 @@ function renderAdminEmployees() {
   $('adminEmployeeList').innerHTML = state.employees.length
     ? state.employees.map((e) => '<div class="admin-row"><div>' +
       '<div class="title">' + esc(e.name) + ' <span class="sub">(' + esc(e.code) + ')</span></div>' +
-      '<div class="sub">' + esc(e.designation || '') + (e.mobile ? ' · ' + esc(bnNum(e.mobile)) : '') + '</div></div>' +
+      '<div class="sub">' + esc(e.designation || '') + (e.mobile ? ' · ' + esc(bnNum(e.mobile)) : '') + '</div>' +
+      '<div class="sub">' + (e.telegramChatId
+        ? '✅ Telegram connected' + (e.telegramUsername ? ' (@' + esc(e.telegramUsername) + ')' : '')
+        : '❌ Telegram connect হয়নি') + '</div></div>' +
       '<div class="row-actions">' +
+      '<button class="btn btn-small" data-connect-emp="' + esc(e.code) + '" type="button">🔗 Connect Link Copy</button>' +
       '<button class="btn btn-small" data-edit-emp="' + esc(e.code) + '" type="button">Edit</button>' +
       '<button class="btn btn-small btn-danger" data-del-emp="' + esc(e.code) + '" type="button">Delete</button>' +
       '</div></div>').join('')
@@ -173,6 +187,44 @@ function renderAdminEmployees() {
     b.addEventListener('click', () => openEmployeeForm(employeeByCode(b.dataset.editEmp))));
   document.querySelectorAll('[data-del-emp]').forEach((b) =>
     b.addEventListener('click', () => deleteEmployee(b.dataset.delEmp)));
+  document.querySelectorAll('[data-connect-emp]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const e = employeeByCode(b.dataset.connectEmp);
+      copyText(L.telegramConnectLink(e.code),
+        '✅ ' + e.name + '-এর connect link copy হয়েছে। ওনাকে আলাদা করে পাঠান।');
+    }));
+}
+/* One Bengali message with every not-yet-connected employee's personal
+   link, ready to forward one by one. */
+async function copyAllConnectLinks() {
+  const pending = state.employees.filter((e) => !e.telegramChatId);
+  if (!pending.length) { toast('✅ সব employee-র Telegram connect হয়ে গেছে।'); return; }
+  const lines = [
+    'আসসালামু আলাইকুম। পিকনিকের reminder Telegram-এ private message-এ পেতে ' +
+    'নিজের নামের link-এ click করে Start চাপুন। একবার করলেই হবে।',
+    '⚠️ প্রত্যেকে শুধু নিজের নামের link-টাই ব্যবহার করবেন, অন্যেরটা নয়।',
+    ''
+  ];
+  pending.forEach((e) => lines.push(e.name + ': ' + L.telegramConnectLink(e.code)));
+  await copyText(lines.join('\n'),
+    '✅ ' + bnNum(pending.length) + ' জনের connect link copy হয়েছে।');
+}
+/* One Bengali instruction message admin can forward to everyone:
+   connect by mobile-number share, no personal link needed. */
+async function copyTelegramInstructions() {
+  const text = [
+    'আসসালামু আলাইকুম।',
+    '',
+    'পিকনিকের reminder Telegram-এ private message-এ পেতে একবার connect করুন:',
+    '১. Telegram-এ @aclelectrical_bot খুলুন: https://t.me/aclelectrical_bot',
+    '২. Start চাপুন',
+    '৩. "📱 Mobile Number Share করুন" button চেপে নিজের mobile number share করুন',
+    '',
+    'Connect হলে bot confirmation message পাঠাবে। এরপর যে পিকনিকে আপনি যাবেন, ' +
+    'শুধু সেটার reminder-ই আপনার কাছে আসবে, অন্য কারো কাছে নয়।',
+    'একবার করলেই হবে।'
+  ].join('\n');
+  await copyText(text, '✅ নির্দেশনা copy হয়েছে। সবাইকে forward করে দিন।');
 }
 
 function renderAll() {
@@ -469,11 +521,13 @@ function openEmployeeForm(e) {
     '<div class="field"><label>নাম</label><input type="text" id="eName" value="' + esc(e.name) + '"></div>' +
     '<div class="field"><label>মোবাইল নম্বর</label><input type="text" id="eMobile" value="' + esc(e.mobile) + '"></div>' +
     '<div class="field"><label>পদবী</label><input type="text" id="eDesignation" value="' + esc(e.designation) + '"></div>' +
+    '<div class="field"><label>Telegram Chat ID (connect link দিয়ে নিজে থেকে বসে, হাতে বদলানোও যাবে)</label>' +
+    '<input type="text" id="eTelegram" value="' + esc(e.telegramChatId || '') + '"></div>' +
     '<div class="modal-actions"><button class="btn" id="eCancel" type="button">বাতিল</button>' +
     '<button class="btn btn-primary" id="eSave" type="button">Save করুন</button></div>');
   $('eCancel').addEventListener('click', closeModal);
   $('eSave').addEventListener('click', async () => {
-    const body = { name: $('eName').value, mobile: $('eMobile').value, designation: $('eDesignation').value };
+    const body = { name: $('eName').value, mobile: $('eMobile').value, designation: $('eDesignation').value, telegramChatId: $('eTelegram').value.trim() };
     try {
       if (isNew) {
         body.code = $('eCode').value.trim();
@@ -501,7 +555,7 @@ async function deleteEmployee(code) {
 /* ---------- Excel export / import ---------- */
 const PICNIC_COLUMNS = ['Code', 'Slug', 'Association', 'Event', 'Date', 'Time', 'Venue', 'Address',
   'Chief Guest', 'Poster Link', 'Attendee Codes', 'Reminders', 'Note'];
-const EMPLOYEE_COLUMNS = ['Code', 'Name', 'Mobile', 'Designation'];
+const EMPLOYEE_COLUMNS = ['Code', 'Name', 'Mobile', 'Designation', 'Telegram Chat ID'];
 
 function exportExcel() {
   if (typeof XLSX === 'undefined') { toast('Excel library লোড হয়নি। Internet আছে কিনা দেখুন।', true); return; }
@@ -515,7 +569,8 @@ function exportExcel() {
     'Note': p.note || ''
   }));
   const employeeRows = state.employees.map((e) => ({
-    'Code': e.code, 'Name': e.name || '', 'Mobile': e.mobile || '', 'Designation': e.designation || ''
+    'Code': e.code, 'Name': e.name || '', 'Mobile': e.mobile || '',
+    'Designation': e.designation || '', 'Telegram Chat ID': e.telegramChatId || ''
   }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,
@@ -558,9 +613,14 @@ function picnicRowFromExcel(r) {
   };
 }
 function employeeRowFromExcel(r) {
+  const tg = cellText(r['Telegram Chat ID']);
+  if (tg && tg.toUpperCase() !== 'CLEAR' && !L.isValidTelegramChatId(tg)) {
+    throw new Error(cellText(r['Code']) + ' row-এর Telegram Chat ID ঠিক নেই: "' + tg + '"।');
+  }
   return {
     code: cellText(r['Code']), name: cellText(r['Name']),
-    mobile: cellText(r['Mobile']), designation: cellText(r['Designation'])
+    mobile: cellText(r['Mobile']), designation: cellText(r['Designation']),
+    telegramChatId: tg.toUpperCase() === 'CLEAR' ? 'CLEAR' : tg
   };
 }
 function displayValue(field, v) {
@@ -713,21 +773,80 @@ function printPdf() {
 
 
 /* ---------- Telegram reminder (dashboard) ---------- */
+function upcomingNotConnectedHtml() {
+  const today = L.dhakaParts(new Date()).date;
+  const rows = [];
+  sortDated(state.picnics).forEach((p) => {
+    if (!p.date || p.date < today) return;
+    const missing = (p.attendees || []).filter((a) => !a.telegramChatId);
+    if (!missing.length) return;
+    rows.push('<div class="admin-row"><div><div class="title">' +
+      esc(p.event || p.association) + ' <span class="sub">' + esc(formatDateBn(p.date)) + '</span></div>' +
+      '<div class="sub">❌ Telegram connect হয়নি: ' +
+      missing.map((a) => esc(a.name)).join(', ') +
+      ' — ওনারা reminder পাবেন না। ওনাদের connect link পাঠান, অথবা @aclelectrical_bot-এ ' +
+      'Start চেপে mobile number share করতে বলুন।</div></div></div>');
+  });
+  return '<h3>আসন্ন পিকনিকে কারা reminder পাবেন না</h3>' +
+    (rows.length ? rows.join('')
+      : '<p class="hint">✅ আসন্ন পিকনিকের সব attendee-র Telegram connect আছে।</p>');
+}
 async function loadTelegramStatus() {
   const box = $('telegramStatus');
   if (!box) return;
   try {
     const d = await api('/api/telegram/status');
-    const row = (label, set) => '<div>' + (set ? '✅' : '❌') + ' ' + esc(label) +
-      (set ? ' সেট করা আছে' : ' সেট করা হয়নি') + '</div>';
+    const row = (label, set, optional) => '<div>' + (set ? '✅' : (optional ? '➖' : '❌')) +
+      ' ' + esc(label) + (set ? ' সেট করা আছে'
+        : optional ? ' সেট করা হয়নি (group reminder-এর জন্য লাগবে)'
+        : ' সেট করা হয়নি') + '</div>';
+    const connected = state.employees.filter((e) => e.telegramChatId).length;
     box.innerHTML = '<b>Bot:</b> ' + esc(d.bot) +
       row('TELEGRAM_BOT_TOKEN', d.tokenSet) +
-      row('TELEGRAM_CHAT_ID', d.chatIdSet) +
       row('CRON_SECRET', d.cronSecretSet) +
+      row('TELEGRAM_WEBHOOK_SECRET', d.webhookSecretSet) +
+      row('TELEGRAM_CHAT_ID', d.chatIdSet, true) +
+      '<div>👥 Employee Telegram connected: ' + bnNum(connected) + ' / ' +
+      bnNum(state.employees.length) + ' জন</div>' +
       (d.configured
-        ? '<div>✅ Telegram reminder চালু আছে।</div>'
+        ? '<div>✅ Private Telegram reminder চালু আছে।</div>'
         : '<div>⚠️ এখনো চালু হয়নি: ' + esc(d.missing.join(', ')) + ' বসাতে হবে।</div>');
+    $('chkGroupReminder').checked = !!d.groupReminder;
+    const sel = $('telegramTestEmployee');
+    const conn = state.employees.filter((e) => e.telegramChatId);
+    sel.innerHTML = conn.length
+      ? conn.map((e) => '<option value="' + esc(e.code) + '">' + esc(e.name) + '</option>').join('')
+      : '<option value="">কেউ connect করেননি</option>';
+    $('telegramUpcoming').innerHTML = upcomingNotConnectedHtml();
   } catch (err) { box.textContent = err.message; }
+}
+async function telegramWebhookSetup() {
+  try {
+    const d = await api('/api/telegram/webhook-setup', { method: 'POST', body: '{}' });
+    toast('✅ Webhook চালু হয়েছে: ' + d.url);
+    await loadTelegramStatus();
+  } catch (err) { toast(err.message, true); }
+}
+async function telegramGroupToggle() {
+  try {
+    const d = await api('/api/telegram/settings', {
+      method: 'POST',
+      body: JSON.stringify({ groupReminder: $('chkGroupReminder').checked })
+    });
+    toast(d.groupReminder
+      ? 'Group reminder-ও চালু হলো।'
+      : 'Group reminder বন্ধ। Reminder শুধু attendee-দের private message-এ যাবে।');
+  } catch (err) { toast(err.message, true); await loadTelegramStatus(); }
+}
+async function telegramTestDm() {
+  const code = $('telegramTestEmployee').value;
+  if (!code) { toast('আগে একজন employee-কে Telegram connect করতে হবে।', true); return; }
+  try {
+    await api('/api/telegram/test', {
+      method: 'POST', body: JSON.stringify({ employeeCode: code })
+    });
+    toast('✅ Private test message গেছে।');
+  } catch (err) { toast(err.message, true); }
 }
 async function telegramTest() {
   try {
@@ -747,10 +866,8 @@ async function telegramFindChats() {
       '<button class="btn btn-small" data-copy-chat="' + esc(c.id) + '" type="button">🔗 ID Copy</button></div>'
     ).join('') + '<p class="hint">এই ID-টা Vercel-এর Environment Variables-এ TELEGRAM_CHAT_ID হিসেবে বসিয়ে আবার deploy করুন।</p>';
     box.querySelectorAll('[data-copy-chat]').forEach((b) =>
-      b.addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(b.dataset.copyChat); toast('✅ Chat ID copy হয়েছে: ' + b.dataset.copyChat); }
-        catch (e) { toast(b.dataset.copyChat); }
-      }));
+      b.addEventListener('click', () => copyText(b.dataset.copyChat,
+        '✅ Chat ID copy হয়েছে: ' + b.dataset.copyChat)));
   } catch (err) { box.innerHTML = '<p class="hint">' + esc(err.message) + '</p>'; }
 }
 
@@ -768,6 +885,12 @@ $('btnAddPicnic').addEventListener('click', () => openPicnicForm(null));
 $('btnAddEmployee').addEventListener('click', () => openEmployeeForm(null));
 $('btnExport').addEventListener('click', exportExcel);
 $('btnTelegramTest').addEventListener('click', telegramTest);
+$('btnTelegramTestDm').addEventListener('click', telegramTestDm);
+$('btnTelegramWebhook').addEventListener('click', telegramWebhookSetup);
+$('chkGroupReminder').addEventListener('change', telegramGroupToggle);
+$('btnCopyConnectLinks').addEventListener('click', copyAllConnectLinks);
+$('btnCopyTelegramInstructions').addEventListener('click', copyTelegramInstructions);
+$('btnCopyTelegramInstructions2').addEventListener('click', copyTelegramInstructions);
 $('btnTelegramChats').addEventListener('click', telegramFindChats);
 $('importFile').addEventListener('change', (e) => {
   if (e.target.files[0]) handleImportFile(e.target.files[0]);

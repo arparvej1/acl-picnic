@@ -126,11 +126,17 @@ function normalizePicnicImportRow(row) {
   return out;
 }
 function normalizeEmployeeImportRow(row) {
+  const rawTg = str(row.telegramChatId);
+  if (rawTg && rawTg.toUpperCase() !== 'CLEAR' && !logic.isValidTelegramChatId(rawTg)) {
+    throw new Error(str(row.code) + ' row-এর Telegram Chat ID ঠিক নেই: "' + rawTg +
+      '"। শুধু সংখ্যা হবে, group হলে আগে - থাকতে পারে।');
+  }
   const out = {
     code: cleanCode(row.code, 'Employee Code'),
     name: str(row.name),
     mobile: str(row.mobile),
-    designation: str(row.designation)
+    designation: str(row.designation),
+    telegramChatId: rawTg.toUpperCase() === 'CLEAR' ? 'CLEAR' : rawTg
   };
   if (!out.name && (str(row.association) || str(row.event))) {
     throw new Error(out.code + ' row-টা পিকনিকের তথ্য মনে হচ্ছে (Association/Event আছে, ' +
@@ -182,11 +188,17 @@ async function slugMap(database) {
   return map;
 }
 
-async function listData(database) {
-  const [picnics, employees] = await Promise.all([
+/* Telegram chat id/username are admin-only: public pages and the
+   public API must never expose them. */
+function publicEmployee(e) {
+  return { code: e.code, name: e.name, mobile: e.mobile, designation: e.designation };
+}
+async function listData(database, admin) {
+  const [picnics, rawEmployees] = await Promise.all([
     database.collection('picnics').find({}, { projection: { _id: 0 } }).toArray(),
     database.collection('employees').find({}, { projection: { _id: 0 } }).toArray()
   ]);
+  const employees = admin ? rawEmployees : rawEmployees.map(publicEmployee);
   const byCode = {};
   employees.forEach((e) => { byCode[e.code] = e; });
   await ensureSlugs(database, picnics);
@@ -215,13 +227,15 @@ function telegramConfig() {
   return {
     token: process.env.TELEGRAM_BOT_TOKEN || '',
     chatId: process.env.TELEGRAM_CHAT_ID || '',
-    cronSecret: process.env.CRON_SECRET || ''
+    cronSecret: process.env.CRON_SECRET || '',
+    webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET || ''
   };
 }
+/* Private reminders need only the bot token + cron secret. The group
+   chat id is optional now (group sending is off by default). */
 function telegramMissing(cfg) {
   const missing = [];
   if (!cfg.token) missing.push('TELEGRAM_BOT_TOKEN');
-  if (!cfg.chatId) missing.push('TELEGRAM_CHAT_ID');
   if (!cfg.cronSecret) missing.push('CRON_SECRET');
   return missing;
 }
@@ -235,14 +249,48 @@ async function telegramCall(cfg, method, payload) {
   if (!resp.ok || !data || data.ok !== true) {
     const desc = (data && data.description) || ('HTTP ' + resp.status);
     throw new Error('Telegram-এ message যায়নি: ' + desc +
-      '। Bot group-এ যোগ করা আছে কিনা আর TELEGRAM_CHAT_ID ঠিক আছে কিনা দেখুন।');
+      '। Bot token ঠিক আছে কিনা দেখুন, আর যাকে পাঠাচ্ছেন তিনি bot-কে /start করেছেন কিনা নিশ্চিত করুন।');
   }
   return data.result;
 }
-async function sendTelegram(cfg, text) {
-  return telegramCall(cfg, 'sendMessage', {
-    chat_id: cfg.chatId, text, parse_mode: 'HTML'
+async function sendTelegram(cfg, text, chatId, extra) {
+  return telegramCall(cfg, 'sendMessage', Object.assign({
+    chat_id: chatId || cfg.chatId, text, parse_mode: 'HTML'
+  }, extra || {}));
+}
+/* Reply keyboard asking the employee to share their own mobile number;
+   Telegram only sends the number when they tap it. */
+const CONTACT_KEYBOARD = {
+  keyboard: [[{ text: '📱 Mobile Number Share করুন', request_contact: true }]],
+  resize_keyboard: true, one_time_keyboard: true
+};
+const REMOVE_KEYBOARD = { remove_keyboard: true };
+function telegramWelcomeText() {
+  return 'আসসালামু আলাইকুম! <b>ACL Electrical</b> bot-এ স্বাগতম।\n\n' +
+    'পিকনিকের reminder private message-এ পেতে নিচের ' +
+    '<b>📱 Mobile Number Share করুন</b> button চেপে আপনার নিজের mobile number share করুন। ' +
+    'Website employee list-এর সাথে number মিলিয়ে আপনাকে চিনে নেবে।\n\n' +
+    'অথবা অফিস থেকে দেওয়া আপনার নিজের connect link-এ click করেও connect করতে পারেন।';
+}
+async function connectEmployeeTelegram(database, cfg, employee, msg, chat) {
+  const wasConnectedElsewhere = employee.telegramChatId &&
+    String(employee.telegramChatId) !== String(chat.id);
+  await database.collection('employees').updateOne({ code: employee.code }, {
+    $set: {
+      telegramChatId: String(chat.id),
+      telegramUsername: str(msg.from && msg.from.username),
+      telegramConnectedAt: new Date(),
+      updatedAt: new Date()
+    }
   });
+  await sendTelegram(cfg, '✅ ধন্যবাদ, <b>' + logic.escapeTelegramHtml(employee.name) +
+    '</b>' + (employee.designation
+      ? ' (' + logic.escapeTelegramHtml(employee.designation) + ')' : '') +
+    '! আপনার Telegram connect হয়েছে।' +
+    (wasConnectedElsewhere
+      ? ' আগের Telegram-এর বদলে এখন থেকে এই Telegram-এই reminder যাবে।' : '') +
+    ' এখন থেকে যে পিকনিকে আপনি যাবেন, শুধু সেটার reminder-ই এখানে private message-এ পাবেন।',
+    String(chat.id), { reply_markup: REMOVE_KEYBOARD }).catch(() => {});
 }
 function siteUrl(req) {
   if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, '');
@@ -250,9 +298,37 @@ function siteUrl(req) {
   const host = req.headers['x-forwarded-host'] || req.headers.host || 'acl-picnic.vercel.app';
   return proto + '://' + host;
 }
-/* Cron entry: send every reminder due now (Asia/Dhaka), once only.
-   reminderLog _id = code|date|daysBefore|time, inserted before sending
-   so parallel/repeat runs cannot double-send; removed if send fails. */
+/* App settings (single doc). Group reminder defaults OFF: reminders go
+   privately to attendees only, so nobody else is disturbed. */
+async function getSettings(database) {
+  const doc = await database.collection('settings').findOne({ _id: 'app' });
+  return { groupReminder: !!(doc && doc.groupReminder) };
+}
+async function setSettings(database, patch) {
+  await database.collection('settings').updateOne(
+    { _id: 'app' }, { $set: Object.assign({}, patch, { updatedAt: new Date() }) },
+    { upsert: true });
+  return getSettings(database);
+}
+/* Insert dedupe log before sending; returns false if already sent. */
+async function claimReminder(database, key, picnic, reminder, employeeCode) {
+  try {
+    await database.collection('reminderLog').insertOne({
+      _id: key, code: picnic.code, date: picnic.date,
+      daysBefore: reminder.daysBefore, time: reminder.time,
+      employeeCode: employeeCode || '', sentAt: new Date()
+    });
+    return true;
+  } catch (e) {
+    if (e && e.code === 11000) return false;
+    throw e;
+  }
+}
+/* Cron entry: private DM to each Telegram-connected attendee of every
+   picnic whose reminder is due now (Asia/Dhaka). Attendees who have
+   not connected Telegram are skipped and reported, never logged, so
+   connecting later still allows a send in the due window. Group copy
+   only when the dashboard toggle is on and a group chat id is set. */
 async function runTelegramReminders(database, req) {
   const cfg = telegramConfig();
   const missing = telegramMissing(cfg);
@@ -262,32 +338,51 @@ async function runTelegramReminders(database, req) {
     err.statusCode = 500;
     throw err;
   }
-  const data = await listData(database);
+  const settings = await getSettings(database);
+  const data = await listData(database, true);
   const now = new Date();
-  let sent = 0, skipped = 0;
+  let sentPrivate = 0, sentGroup = 0, skipped = 0;
+  const notConnected = [];
   const errors = [];
   for (const picnic of data.picnics) {
     for (const reminder of logic.dueReminders(picnic, now)) {
-      const key = logic.reminderKey(picnic, reminder);
-      try {
-        await database.collection('reminderLog').insertOne({
-          _id: key, code: picnic.code, date: picnic.date,
-          daysBefore: reminder.daysBefore, time: reminder.time, sentAt: new Date()
-        });
-      } catch (e) {
-        if (e && e.code === 11000) { skipped++; continue; }
-        throw e;
+      for (const attendee of picnic.attendees || []) {
+        if (!attendee.telegramChatId) {
+          notConnected.push({ picnic: picnic.code, employee: attendee.code, name: attendee.name });
+          continue;
+        }
+        const key = logic.reminderKey(picnic, reminder, attendee.code);
+        if (!await claimReminder(database, key, picnic, reminder, attendee.code)) {
+          skipped++; continue;
+        }
+        try {
+          await sendTelegram(cfg,
+            logic.formatTelegramMessage(picnic, reminder, siteUrl(req), attendee),
+            attendee.telegramChatId);
+          sentPrivate++;
+        } catch (e) {
+          await database.collection('reminderLog').deleteOne({ _id: key }).catch(() => {});
+          errors.push(picnic.code + '/' + attendee.code + ': ' + e.message);
+        }
       }
-      try {
-        await sendTelegram(cfg, logic.formatTelegramMessage(picnic, reminder, siteUrl(req)));
-        sent++;
-      } catch (e) {
-        await database.collection('reminderLog').deleteOne({ _id: key }).catch(() => {});
-        errors.push(picnic.code + ': ' + e.message);
+      if (settings.groupReminder && cfg.chatId) {
+        const key = logic.reminderKey(picnic, reminder);
+        if (!await claimReminder(database, key, picnic, reminder, '')) {
+          skipped++;
+        } else {
+          try {
+            await sendTelegram(cfg, logic.formatTelegramMessage(picnic, reminder, siteUrl(req)));
+            sentGroup++;
+          } catch (e) {
+            await database.collection('reminderLog').deleteOne({ _id: key }).catch(() => {});
+            errors.push(picnic.code + '/group: ' + e.message);
+          }
+        }
       }
     }
   }
-  return { checked: data.picnics.length, sent, skipped, errors };
+  return { checked: data.picnics.length, sentPrivate, sentGroup,
+    sent: sentPrivate + sentGroup, skipped, notConnected, errors };
 }
 
 module.exports = async (req, res) => {
@@ -299,6 +394,92 @@ module.exports = async (req, res) => {
     const method = req.method || 'GET';
     const admin = isAdmin(req);
 
+
+    // Telegram webhook, two connect methods: (1) personal connect link
+    // t.me/aclelectrical_bot?start=<code> -> "/start <code>"; (2) plain
+    // /start -> bot asks to share own mobile number, matched against
+    // the employee list. Secret header must match env.
+    if (parts[0] === 'telegram-webhook' && method === 'POST') {
+      const cfg = telegramConfig();
+      if (!cfg.webhookSecret) {
+        return fail(res, 500, 'TELEGRAM_WEBHOOK_SECRET সেট করা হয়নি।');
+      }
+      const given = Buffer.from(req.headers['x-telegram-bot-api-secret-token'] || '');
+      const expected = Buffer.from(cfg.webhookSecret);
+      if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+        return fail(res, 401, 'Webhook অনুমতি নেই।');
+      }
+      const body = await readBody(req);
+      const msg = body.message || {};
+      const chat = msg.chat || {};
+      const text = str(msg.text);
+      // Only private chats can connect an employee.
+      if (chat.type !== 'private' || !chat.id) return send(res, 200, { ok: true });
+
+      // Method 2: employee shares their own mobile number; match it
+      // against the employee list. Someone else's contact never counts.
+      if (msg.contact) {
+        const contact = msg.contact;
+        if (!contact.user_id || !msg.from || Number(contact.user_id) !== Number(msg.from.id)) {
+          await sendTelegram(cfg, 'দুঃখিত, অন্য কারো number দিয়ে connect করা যাবে না। ' +
+            'নিচের button চেপে আপনার <b>নিজের</b> mobile number share করুন।',
+            String(chat.id), { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
+          return send(res, 200, { ok: true, linked: false });
+        }
+        const mobile = logic.normalizeBdMobile(contact.phone_number);
+        const database = await db();
+        const all = await database.collection('employees')
+          .find({}, { projection: { _id: 0 } }).toArray();
+        const matches = mobile
+          ? all.filter((e) => logic.normalizeBdMobile(e.mobile) === mobile) : [];
+        if (matches.length === 0) {
+          await sendTelegram(cfg, 'দুঃখিত, এই mobile number-টা employee list-এ পাওয়া যায়নি। ' +
+            'অফিসে/admin-এর সাথে যোগাযোগ করুন, অথবা অফিস থেকে দেওয়া আপনার নিজের ' +
+            'connect link-এ click করে connect করুন।',
+            String(chat.id), { reply_markup: REMOVE_KEYBOARD }).catch(() => {});
+          return send(res, 200, { ok: true, linked: false });
+        }
+        if (matches.length > 1) {
+          await sendTelegram(cfg, 'দুঃখিত, এই mobile number দিয়ে একাধিক employee পাওয়া গেছে, ' +
+            'তাই নিজে থেকে connect করা হলো না। অনুগ্রহ করে অফিসে/admin-এর সাথে যোগাযোগ করুন।',
+            String(chat.id), { reply_markup: REMOVE_KEYBOARD }).catch(() => {});
+          return send(res, 200, { ok: true, linked: false });
+        }
+        await connectEmployeeTelegram(database, cfg, matches[0], msg, chat);
+        return send(res, 200, { ok: true, linked: true, code: matches[0].code });
+      }
+
+      const m = text.match(/^\/start(?:@\w+)?(?:\s+(\S+))?/);
+      if (!m) {
+        // /help or any other text: short instructions + contact button.
+        await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
+          { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
+        return send(res, 200, { ok: true });
+      }
+      const param = m[1] || '';
+      if (!param) {
+        // Plain /start: welcome + mobile-share button (method 2).
+        await sendTelegram(cfg, telegramWelcomeText(), String(chat.id),
+          { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
+        return send(res, 200, { ok: true });
+      }
+      // Method 1: personal connect link /start <code> (unchanged).
+      const database = await db();
+      const all = await database.collection('employees')
+        .find({}, { projection: { _id: 0 } }).toArray();
+      const employee = all.find((e) => logic.telegramStartParam(e.code) === param) ||
+        all.find((e) => logic.telegramStartParam(e.code).toLowerCase() === param.toLowerCase()) ||
+        null;
+      if (!employee) {
+        await sendTelegram(cfg, 'দুঃখিত, এই link-টা চেনা যায়নি। অফিস থেকে আপনার নিজের ' +
+          'connect link-টা আবার নিয়ে চেষ্টা করুন, অথবা নিচের button চেপে নিজের ' +
+          'mobile number share করে connect করুন।',
+          String(chat.id), { reply_markup: CONTACT_KEYBOARD }).catch(() => {});
+        return send(res, 200, { ok: true, linked: false });
+      }
+      await connectEmployeeTelegram(database, cfg, employee, msg, chat);
+      return send(res, 200, { ok: true, linked: true, code: employee.code });
+    }
 
     // Vercel Cron: GET /api/telegram-reminders with Authorization: Bearer CRON_SECRET
     if (parts[0] === 'telegram-reminders' && (method === 'GET' || method === 'POST')) {
@@ -345,7 +526,7 @@ module.exports = async (req, res) => {
     const database = await db();
 
     if (parts[0] === 'picnics' && method === 'GET' && parts.length === 1) {
-      const data = await listData(database);
+      const data = await listData(database, admin);
       return send(res, 200, { ok: true, admin, picnics: data.picnics, employees: data.employees });
     }
 
@@ -388,9 +569,14 @@ module.exports = async (req, res) => {
       if (!str(body.name)) return fail(res, 400, 'Employee-র নাম দিতে হবে।');
       const exists = await database.collection('employees').findOne({ code });
       if (exists) return fail(res, 409, 'এই Code (' + code + ') দিয়ে আগেই একজন employee আছেন।');
+      if (str(body.telegramChatId) && !logic.isValidTelegramChatId(body.telegramChatId)) {
+        return fail(res, 400, 'Telegram Chat ID ঠিক নেই। শুধু সংখ্যা হবে।');
+      }
       await database.collection('employees').insertOne({
         code, name: str(body.name), mobile: str(body.mobile),
-        designation: str(body.designation), createdAt: new Date(), updatedAt: new Date()
+        designation: str(body.designation),
+        telegramChatId: str(body.telegramChatId),
+        createdAt: new Date(), updatedAt: new Date()
       });
       return send(res, 200, { ok: true, code });
     }
@@ -398,9 +584,13 @@ module.exports = async (req, res) => {
       const code = cleanCode(decodeURIComponent(parts[1]), 'Employee Code');
       const body = await readBody(req);
       if (!str(body.name)) return fail(res, 400, 'Employee-র নাম দিতে হবে।');
+      if (str(body.telegramChatId) && !logic.isValidTelegramChatId(body.telegramChatId)) {
+        return fail(res, 400, 'Telegram Chat ID ঠিক নেই। শুধু সংখ্যা হবে।');
+      }
       const r = await database.collection('employees').updateOne({ code }, {
         $set: { name: str(body.name), mobile: str(body.mobile),
-          designation: str(body.designation), updatedAt: new Date() }
+          designation: str(body.designation),
+          telegramChatId: str(body.telegramChatId), updatedAt: new Date() }
       });
       if (!r.matchedCount) return fail(res, 404, 'এই employee-কে পাওয়া যায়নি।');
       return send(res, 200, { ok: true, code });
@@ -466,29 +656,74 @@ module.exports = async (req, res) => {
 
     if (parts[0] === 'telegram' && parts[1] === 'status' && method === 'GET') {
       const cfg = telegramConfig();
+      const settings = await getSettings(database);
       return send(res, 200, { ok: true,
         bot: '@aclelectrical_bot',
-        tokenSet: !!cfg.token, chatIdSet: !!cfg.chatId, cronSecretSet: !!cfg.cronSecret,
+        tokenSet: !!cfg.token, chatIdSet: !!cfg.chatId,
+        cronSecretSet: !!cfg.cronSecret, webhookSecretSet: !!cfg.webhookSecret,
+        groupReminder: settings.groupReminder,
         configured: telegramMissing(cfg).length === 0,
         missing: telegramMissing(cfg) });
     }
+    if (parts[0] === 'telegram' && parts[1] === 'settings' && method === 'POST') {
+      const body = await readBody(req);
+      const settings = await setSettings(database,
+        { groupReminder: body.groupReminder === true });
+      return send(res, 200, { ok: true, groupReminder: settings.groupReminder });
+    }
+    if (parts[0] === 'telegram' && parts[1] === 'webhook-setup' && method === 'POST') {
+      const cfg = telegramConfig();
+      if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');
+      if (!cfg.webhookSecret) {
+        return fail(res, 400, 'TELEGRAM_WEBHOOK_SECRET সেট করা হয়নি। ' +
+          'Vercel-এর Environment Variables-এ নিজের বানানো গোপন লেখা বসিয়ে আবার deploy করুন, তারপর এই button চাপুন।');
+      }
+      const url = siteUrl(req) + '/api/telegram-webhook';
+      await telegramCall(cfg, 'setWebhook', {
+        url, secret_token: cfg.webhookSecret, allowed_updates: ['message']
+      });
+      return send(res, 200, { ok: true, url });
+    }
     if (parts[0] === 'telegram' && parts[1] === 'test' && method === 'POST') {
       const cfg = telegramConfig();
-      const missing = telegramMissing(cfg).filter((m) => m !== 'CRON_SECRET');
-      if (missing.length) {
-        return fail(res, 400, 'Telegram চালু নেই: Vercel-এর Environment Variables-এ ' +
-          missing.join(', ') + ' সেট করা হয়নি।');
+      if (!cfg.token) return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি।');
+      const body = await readBody(req);
+      if (body.employeeCode) {
+        const employee = await database.collection('employees')
+          .findOne({ code: cleanCode(body.employeeCode, 'Employee Code') });
+        if (!employee) return fail(res, 404, 'এই employee-কে পাওয়া যায়নি।');
+        if (!employee.telegramChatId) {
+          return fail(res, 400, employee.name + ' এখনো Telegram connect করেননি। ' +
+            'ওনাকে ওনার নিজের connect link পাঠান।');
+        }
+        await sendTelegram(cfg, '✅ প্রিয় <b>' + logic.escapeTelegramHtml(employee.name) +
+          '</b>, ACL Electrical bot থেকে test message। পিকনিকের reminder এখানেই ' +
+          'private message-এ আসবে।', employee.telegramChatId);
+        return send(res, 200, { ok: true, target: 'employee', code: employee.code });
+      }
+      if (!cfg.chatId) {
+        return fail(res, 400, 'Group test-এর জন্য TELEGRAM_CHAT_ID সেট করা হয়নি। ' +
+          'Private test পাঠাতে উপরে employee select করুন।');
       }
       await sendTelegram(cfg, '✅ <b>ACL Electrical</b> bot থেকে test message। ' +
-        'পিকনিকের reminder এখানেই আসবে।');
-      return send(res, 200, { ok: true });
+        'Group reminder চালু থাকলে পিকনিকের reminder এখানেও আসবে।');
+      return send(res, 200, { ok: true, target: 'group' });
     }
     if (parts[0] === 'telegram' && parts[1] === 'chats' && method === 'GET') {
       const cfg = telegramConfig();
       if (!cfg.token) {
         return fail(res, 400, 'TELEGRAM_BOT_TOKEN সেট করা হয়নি। আগে Vercel-এর Environment Variables-এ bot token বসিয়ে আবার deploy করুন।');
       }
-      const updates = await telegramCall(cfg, 'getUpdates', {});
+      let updates;
+      try {
+        updates = await telegramCall(cfg, 'getUpdates', {});
+      } catch (e) {
+        // Once a webhook is set, Telegram refuses getUpdates (409).
+        return send(res, 200, { ok: true, chats: [],
+          hint: 'Webhook চালু থাকলে এইভাবে group খোঁজা যায় না, এটা স্বাভাবিক। ' +
+            'Private reminder-এর জন্য group ID লাগবে না। Group reminder চাইলে আগের ' +
+            'TELEGRAM_CHAT_ID-টাই ব্যবহার করুন।' });
+      }
       const seen = {};
       const chats = [];
       (Array.isArray(updates) ? updates : []).forEach((u) => {
@@ -501,7 +736,7 @@ module.exports = async (req, res) => {
       });
       return send(res, 200, { ok: true, chats,
         hint: chats.length ? '' :
-          'কোনো group পাওয়া যায়নি। @aclelectrical_bot-কে employee group-এ যোগ করে group-এ একটা message লিখুন, তারপর আবার চেষ্টা করুন।' });
+          'কোনো group পাওয়া যায়নি। @aclelectrical_bot-কে group-এ যোগ করে group-এ একটা message লিখুন, তারপর আবার চেষ্টা করুন।' });
     }
 
     if (parts[0] === 'upload-poster' && method === 'POST') {

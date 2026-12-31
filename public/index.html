@@ -20,7 +20,7 @@
 <header class="topbar">
   <div class="wrap topbar-inner">
     <div>
-      <h1>🌳 ACL Electrical - Picnic</h1>
+      <h1>🌳 ACL Picnic</h1>
       <p class="subtitle">বনভোজন ও মিলন মেলার তালিকা</p>
     </div>
     <div class="top-actions">
@@ -65,8 +65,14 @@
 
     <div id="tab-employees" class="tab-body hidden">
       <div class="row-between">
-        <p class="hint">Employee একবার যোগ করলে পিকনিকে select করলেই হবে, বারবার লিখতে হবে না।</p>
-        <button id="btnAddEmployee" class="btn btn-primary" type="button">+ নতুন Employee</button>
+        <p class="hint">Employee একবার যোগ করলে পিকনিকে select করলেই হবে, বারবার লিখতে হবে না।
+        Telegram reminder পেতে employee দুইভাবে connect করতে পারবেন: (১) ওনার নিজের connect link-এ click করে Start,
+        অথবা (২) <b>@aclelectrical_bot</b>-এ Start চেপে নিজের mobile number share করে।</p>
+        <span>
+          <button id="btnCopyTelegramInstructions" class="btn" type="button">📋 সবার জন্য নির্দেশনা Copy</button>
+          <button id="btnCopyConnectLinks" class="btn" type="button">🔗 সব Connect Link Copy</button>
+          <button id="btnAddEmployee" class="btn btn-primary" type="button">+ নতুন Employee</button>
+        </span>
       </div>
       <div id="adminEmployeeList"></div>
     </div>
@@ -86,19 +92,44 @@
     </div>
 
     <div id="tab-telegram" class="tab-body hidden">
-      <p class="hint">পিকনিকের reminder Telegram group-এ যাবে <b>@aclelectrical_bot</b> থেকে:
-      default দুই দিন আগে সকাল ৯টা আর পিকনিকের দিন সকাল ৭টা; পিকনিক অনুযায়ী custom reminder থাকলে সেটাই চলবে।</p>
+      <p class="hint">পিকনিকের reminder <b>@aclelectrical_bot</b> থেকে <b>শুধু যারা ওই পিকনিকে যাবে</b>
+      তাদেরকে <b>private message</b>-এ যাবে, অন্য কেউ বিরক্ত হবে না:
+      default দুই দিন আগে সকাল ৯টা আর পিকনিকের দিন সকাল ৭টা; পিকনিক অনুযায়ী custom reminder থাকলে সেটাই চলবে।
+      Reminder পেতে প্রত্যেক employee-কে একবার connect করতে হবে, দুইভাবে করা যাবে:
+      (১) ওনার নিজের connect link (Employee List tab-এ আছে) click করে Start, অথবা
+      (২) <b>@aclelectrical_bot</b>-এ Start চেপে "📱 Mobile Number Share করুন" button-এ
+      নিজের mobile number share করে — website employee list-এর সাথে মিলিয়ে চিনে নেবে।</p>
+      <div class="excel-actions">
+        <button id="btnCopyTelegramInstructions2" class="btn" type="button">📋 সবার জন্য নির্দেশনা Copy (forward করার মতো)</button>
+      </div>
       <div id="telegramStatus" class="hint">অবস্থা দেখা হচ্ছে…</div>
       <div class="excel-actions">
-        <button id="btnTelegramTest" class="btn btn-primary" type="button">✉️ Test message পাঠান</button>
+        <button id="btnTelegramWebhook" class="btn btn-primary" type="button">🔌 Webhook চালু করুন</button>
+      </div>
+      <p class="hint">Deploy-এর পর একবার এই button চাপলেই connect link কাজ করা শুরু করবে।
+      Webhook চালু হলে নিচের "Group Chat ID খুঁজুন" আর কাজ করবে না, এটা স্বাভাবিক —
+      private reminder-এর জন্য group ID লাগে না।</p>
+      <div class="field">
+        <label for="telegramTestEmployee">Private test message পাঠান (connect করা employee)</label>
+        <select id="telegramTestEmployee"></select>
+        <button id="btnTelegramTestDm" class="btn" type="button">✉️ Private Test পাঠান</button>
+      </div>
+      <div class="field">
+        <label><input type="checkbox" id="chkGroupReminder">
+        Group-এও reminder পাঠান (default বন্ধ — চালু করলে group-এর সবাই পাবে)</label>
+      </div>
+      <div class="excel-actions">
+        <button id="btnTelegramTest" class="btn" type="button">✉️ Group Test message পাঠান</button>
         <button id="btnTelegramChats" class="btn" type="button">🔎 Group Chat ID খুঁজুন</button>
       </div>
       <div id="telegramChats"></div>
+      <div id="telegramUpcoming"></div>
       <p class="hint">চালু করতে Vercel-এর Environment Variables-এ বসাতে হবে:
       <code>TELEGRAM_BOT_TOKEN</code> (BotFather-এর token, গোপন রাখুন),
-      <code>TELEGRAM_CHAT_ID</code> (employee group-এর ID, উপরের button দিয়ে খুঁজে পাবেন),
-      <code>CRON_SECRET</code> (নিজের বানানো গোপন লেখা)।
-      Env var বসানোর পর আবার deploy করুন। Bot-কে আগে employee group-এ যোগ করে group-এ একটা message লিখতে হবে।</p>
+      <code>CRON_SECRET</code> (নিজের বানানো গোপন লেখা),
+      <code>TELEGRAM_WEBHOOK_SECRET</code> (আরেকটা নিজের বানানো গোপন লেখা)।
+      <code>TELEGRAM_CHAT_ID</code> শুধু group reminder চাইলে লাগবে।
+      Env var বসানোর পর আবার deploy করে উপরের "Webhook চালু করুন" button চাপুন।</p>
     </div>
   </section>
 
