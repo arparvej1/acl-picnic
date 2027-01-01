@@ -760,7 +760,7 @@ function siteUrl(req) {
   if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, '');
   const proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
   const host = req.headers['x-forwarded-host'] || req.headers.host || 'acl-picnic.vercel.app';
-  return proto + '://' + host;
+  return 'https://acl-picnic.vercel.app';
 }
 /* App settings (single doc). Group reminder defaults OFF: reminders go
    privately to attendees only, so nobody else is disturbed. Admin
