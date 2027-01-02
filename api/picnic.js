@@ -39,10 +39,19 @@ function formatTimeBn(timeStr) {
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return period + ' ' + bnNum(h12) + ':' + bnNum(String(parts[1]).padStart(2, '0'));
 }
+/* Canonical/OG origin: never the Vercel deployment-preview host.
+   SITE_URL env overrides; localhost stays for dev. */
 function originOf(req) {
-  const proto = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
-  const host = req.headers['x-forwarded-host'] || req.headers.host || 'acl-picnic.vercel.app';
-  return proto + '://' + host;
+  const env = String(process.env.SITE_URL || '').trim().replace(/\/+$/, '');
+  if (env) return /^https?:\/\//i.test(env) ? env : 'https://' + env;
+  const host = String((req.headers['x-forwarded-host'] ||
+    req.headers.host) || '').split(',')[0].trim().toLowerCase();
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) {
+    const proto = String(req.headers['x-forwarded-proto'] || 'http')
+      .split(',')[0].trim();
+    return proto + '://' + host;
+  }
+  return 'https://acl-picnic.vercel.app';
 }
 
 function pageShell(headExtra, bodyHtml) {

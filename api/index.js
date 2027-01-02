@@ -494,6 +494,56 @@ async function claudeUpsertEmployee(database, code, body) {
   return { employee: claudeEmployee(saved), created: !existing, linkStatus };
 }
 
+/* Shared ImgBB upload (admin dashboard + Muse poster route).
+   The ImgBB key stays server-side; callers only send base64. */
+async function uploadPosterToImgbb(body) {
+  if (!process.env.IMGBB_API_KEY) {
+    const err = new Error('ছবি upload চালু নেই: Vercel-এ IMGBB_API_KEY ' +
+      'সেট করা হয়নি। আপাতত পোস্টারের link বসিয়ে দিন, অথবা ' +
+      'IMGBB_API_KEY যোগ করে আবার deploy করুন।');
+    err.statusCode = 400;
+    throw err;
+  }
+  const base64 = str(body && body.imageBase64)
+    .replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+  if (!base64) {
+    const err = new Error('ছবি পাওয়া যায়নি। আবার চেষ্টা করুন।');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (base64.length > 14 * 1024 * 1024) {
+    const err = new Error('ছবি অনেক বড়। ১০ MB-এর ছোট ছবি দিন।');
+    err.statusCode = 400;
+    throw err;
+  }
+  const head = Buffer.from(base64.slice(0, 24), 'base64');
+  const isJpeg = head[0] === 0xff && head[1] === 0xd8;
+  const isPng = head[0] === 0x89 && head[1] === 0x50;
+  const isGif = head.slice(0, 3).toString('ascii') === 'GIF';
+  const isWebp = head.slice(0, 4).toString('ascii') === 'RIFF' &&
+    head.slice(8, 12).toString('ascii') === 'WEBP';
+  if (!isJpeg && !isPng && !isGif && !isWebp) {
+    const err = new Error('এটা ছবি মনে হচ্ছে না। JPG, PNG, GIF বা ' +
+      'WebP ছবি দিন।');
+    err.statusCode = 400;
+    throw err;
+  }
+  const form = new FormData();
+  form.append('image', base64);
+  if (body.name) form.append('name', str(body.name).slice(0, 100));
+  const resp = await fetch('https://api.imgbb.com/1/upload?key=' +
+    encodeURIComponent(process.env.IMGBB_API_KEY),
+    { method: 'POST', body: form });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data || !data.data || !data.data.url) {
+    const err = new Error('ImgBB-তে ছবি upload হয়নি। API key ঠিক আছে ' +
+      'কিনা দেখুন, অথবা পোস্টারের link বসিয়ে দিন।');
+    err.statusCode = 502;
+    throw err;
+  }
+  return data.data.url;
+}
+
 /* --- Telegram reminders (@aclelectrical_bot) --- */
 function telegramConfig() {
   return {
@@ -756,11 +806,24 @@ async function autoConnectByUsername(database, cfg, msg, chat) {
   }
   return { employee, newly };
 }
+/* Canonical public URL for every link we send out (reminder, inbox
+   alert, webhook). Vercel cron/webhook requests arrive on the
+   deployment host (acl-picnic-<hash>-<team>-projects.vercel.app),
+   so the request host must never leak into links. SITE_URL env
+   overrides (custom domain later); localhost stays for dev. */
+const CANONICAL_SITE_URL = 'https://acl-picnic.vercel.app';
 function siteUrl(req) {
-  if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, '');
-  const proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
-  const host = req.headers['x-forwarded-host'] || req.headers.host || 'acl-picnic.vercel.app';
-  return proto + '://' + host;
+  const env = String(process.env.SITE_URL || '').trim().replace(/\/+$/, '');
+  if (env) return /^https?:\/\//i.test(env) ? env : 'https://' + env;
+  const host = String((req && req.headers &&
+    (req.headers['x-forwarded-host'] || req.headers.host)) || '')
+    .split(',')[0].trim().toLowerCase();
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) {
+    const proto = String(req.headers['x-forwarded-proto'] || 'http')
+      .split(',')[0].trim();
+    return proto + '://' + host;
+  }
+  return CANONICAL_SITE_URL;
 }
 /* App settings (single doc). Group reminder defaults OFF: reminders go
    privately to attendees only, so nobody else is disturbed. Admin
@@ -1438,6 +1501,29 @@ module.exports = async (req, res) => {
         return send(res, 200, { ok: true, code,
           picnic: data.picnics.find((p) => p.code === code) });
       }
+      if (parts[1] === 'picnics' && parts.length === 4 &&
+          parts[3] === 'poster' && method === 'POST') {
+        const code = cleanCode(decodeURIComponent(parts[2]), 'Picnic Code');
+        const existing = await database.collection('picnics')
+          .findOne({ code });
+        if (!existing) return fail(res, 404, 'এই পিকনিকটা পাওয়া যায়নি: ' + code);
+        const body = await readBody(req);
+        const url = await uploadPosterToImgbb(body);
+        let links = logic.parsePosterLinks(
+          existing.posterLinks !== undefined && existing.posterLinks !== null
+            ? existing.posterLinks : existing.posterLink)
+          .filter((u) => u !== url);
+        /* position "main" puts it first (the Telegram reminder
+           image); default appends to the gallery. */
+        if (str(body.position).toLowerCase() === 'main') links.unshift(url);
+        else links.push(url);
+        await database.collection('picnics').updateOne({ code },
+          { $set: { posterLinks: links, posterLink: links[0] || '',
+            updatedAt: new Date() } });
+        const data = await claudeList(database);
+        return send(res, 200, { ok: true, code, url,
+          picnic: data.picnics.find((p) => p.code === code) });
+      }
       if (parts[1] === 'employees' && method === 'POST' && parts.length === 2) {
         const body = await readBody(req);
         const code = body.code ? cleanCode(body.code, 'Employee Code')
@@ -1453,7 +1539,7 @@ module.exports = async (req, res) => {
         return send(res, 200, Object.assign({ ok: true, code }, r));
       }
       return fail(res, 403, 'Muse access দিয়ে এই কাজ করা যাবে না। ' +
-        'শুধু পিকনিক/attendee/employee যোগ ও update করা যাবে।');
+        'শুধু পিকনিক/attendee/employee যোগ ও update আর পোস্টার ছবি upload করা যাবে।');
     }
 
     const database = await db();
@@ -2153,23 +2239,9 @@ module.exports = async (req, res) => {
     }
 
     if (parts[0] === 'upload-poster' && method === 'POST') {
-      if (!process.env.IMGBB_API_KEY) {
-        return fail(res, 400, 'ছবি upload চালু নেই: Vercel-এ IMGBB_API_KEY সেট করা হয়নি। আপাতত পোস্টারের link বসিয়ে দিন, অথবা IMGBB_API_KEY যোগ করে আবার deploy করুন।');
-      }
       const body = await readBody(req);
-      const base64 = str(body.imageBase64).replace(/^data:[^;]+;base64,/, '');
-      if (!base64) return fail(res, 400, 'ছবি পাওয়া যায়নি। আবার চেষ্টা করুন।');
-      if (base64.length > 14 * 1024 * 1024) return fail(res, 400, 'ছবি অনেক বড়। ১০ MB-এর ছোট ছবি দিন।');
-      const form = new FormData();
-      form.append('image', base64);
-      if (body.name) form.append('name', str(body.name).slice(0, 100));
-      const resp = await fetch('https://api.imgbb.com/1/upload?key=' +
-        encodeURIComponent(process.env.IMGBB_API_KEY), { method: 'POST', body: form });
-      const data = await resp.json().catch(() => null);
-      if (!resp.ok || !data || !data.data || !data.data.url) {
-        return fail(res, 502, 'ImgBB-তে ছবি upload হয়নি। API key ঠিক আছে কিনা দেখুন, অথবা পোস্টারের link বসিয়ে দিন।');
-      }
-      return send(res, 200, { ok: true, url: data.data.url });
+      const url = await uploadPosterToImgbb(body);
+      return send(res, 200, { ok: true, url });
     }
 
     return fail(res, 404, 'এই ঠিকানায় কিছু পাওয়া যায়নি।');

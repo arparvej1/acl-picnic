@@ -232,7 +232,7 @@ Then open the local URL, log in as admin, and import
 | `TELEGRAM_WEBHOOK_SECRET` | For Telegram reminders | Secret Telegram sends back on webhook calls; set it, redeploy, then press "Webhook চালু করুন" in Dashboard → Telegram Reminder |
 | `TELEGRAM_CHAT_ID` | No | Employee Telegram group chat ID — only needed if the group-reminder toggle is turned on |
 | `CRON_SECRET` | For Telegram reminders | Secret Vercel Cron sends as `Authorization: Bearer …` |
-| `SITE_URL` | No | Base URL for links in reminder messages (defaults to request host) |
+| `SITE_URL` | No | Base URL for links in reminder messages (defaults to https://acl-picnic.vercel.app) |
 | `MUSE_API_KEY` | No | Enables the scoped Muse API below; unset/blank = disabled. Long random secret, set only in Vercel, never shared in chat |
 
 Never commit real values — `.env` is git-ignored; only `.env.example`
@@ -298,6 +298,7 @@ boolean).
 | `POST /api/claude/picnics` | Create a picnic (code optional, auto `PIC-###`); same code again = update |
 | `PUT`/`PATCH /api/claude/picnics/<code>` | Update (or create) by code; blank/missing fields preserve existing values, `CLEAR` clears a field |
 | `POST /api/claude/picnics/<code>/attendees` | Replace attendee list: `{"attendeeCodes":["EMP-001"]}` (empty list clears) |
+| `POST /api/claude/picnics/<code>/poster` | Upload a poster image: `{"imageBase64":"...","name":"...","position":"main"}` — server uploads to ImgBB (`IMGBB_API_KEY`) and sets the picnic's poster link; `position:"main"` makes it the first/reminder image, otherwise it is appended to the gallery |
 | `POST /api/claude/employees` | Add/update employee by code (code optional, auto `EMP-###`) |
 | `PUT`/`PATCH /api/claude/employees/<code>` | Update employee name/mobile/designation; blank preserves |
 
