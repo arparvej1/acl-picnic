@@ -1,4 +1,12 @@
 {
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "public/logic.js"
+    },
+    "api/picnic.js": {
+      "includeFiles": "public/logic.js"
+    }
+  },
   "rewrites": [
     {
       "source": "/picnic/:slug",
