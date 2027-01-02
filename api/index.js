@@ -813,6 +813,7 @@ async function autoConnectByUsername(database, cfg, msg, chat) {
    overrides (custom domain later); localhost stays for dev. */
 const CANONICAL_SITE_URL = 'https://acl-picnic.vercel.app';
 function siteUrl(req) {
+<<<<<<< HEAD
   const env = String(process.env.SITE_URL || '').trim().replace(/\/+$/, '');
   if (env) return /^https?:\/\//i.test(env) ? env : 'https://' + env;
   const host = String((req && req.headers &&
@@ -824,6 +825,12 @@ function siteUrl(req) {
     return proto + '://' + host;
   }
   return CANONICAL_SITE_URL;
+=======
+  if (process.env.SITE_URL) return process.env.SITE_URL.replace(/\/+$/, '');
+  const proto = (req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'acl-picnic.vercel.app';
+  return 'https://acl-picnic.vercel.app';
+>>>>>>> d447f183f09ec8f17ba9991903c67d5e065f9917
 }
 /* App settings (single doc). Group reminder defaults OFF: reminders go
    privately to attendees only, so nobody else is disturbed. Admin
